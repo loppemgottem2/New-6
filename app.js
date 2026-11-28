@@ -55,7 +55,11 @@ function factorX(entries) {
   return x;
 }
 
-function ageOf(p, t = Date.now()) { return p && p.dob ? Math.max(0, (t - new Date(p.dob + 'T00:00:00').getTime()) / YEAR) : 35; }
+function ageOf(p, t = Date.now()) {
+  if (p && p.age) return p.age + Math.max(0, (t - (p.ageAt || t)) / YEAR);
+  if (p && p.dob) return Math.max(0, (t - new Date(p.dob + 'T00:00:00').getTime()) / YEAR);
+  return 35;
+}
 function baselineLE(p) {
   const base = p && p.sex === 'female' ? 82.5 : p && p.sex === 'male' ? 78.0 : 80.3;
   const a = ageOf(p);
@@ -235,7 +239,7 @@ const verdict = s => s >= 80 ? 'Thriving' : s >= 65 ? 'Doing great' : s >= 50 ? 
 const view = () => $('#view');
 function setTab(name) { $$('#tabbar [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); }
 
-function avatar() { const n = S.profile && S.profile.name ? S.profile.name.trim()[0].toUpperCase() : ''; return `<a class="avatar" href="#/you" aria-label="You">${n ? esc(n) : icon('you')}</a>`; }
+function avatar() { const n = ''; return `<a class="avatar" href="#/you" aria-label="You">${n ? esc(n) : icon('you')}</a>`; }
 function header(sub) {
   const st = streak();
   return `<header class="top"><div class="brand"><span class="logo"></span><span>LIFE FORCE</span></div>
@@ -252,8 +256,7 @@ function renderOnboard(edit) {
   ${edit ? header('Profile') : `<div class="hero-onboard"><div class="logo big"></div><h1>LIFE FORCE</h1><p>Like a research-based doctor in your pocket. Check in on mood and body in under a minute, mark where it hurts, and get instant advice drawn from published medical research.</p></div>`}
   <form class="card form" id="pf">
     <div class="eyebrow">${edit ? 'Edit profile' : '30-second setup'}</div>
-    <label>Name <span class="opt">optional</span><input name="name" maxlength="40" value="${esc(p.name || '')}" autocomplete="given-name"></label>
-    <label>Date of birth<input name="dob" type="date" required value="${esc(p.dob || '')}" max="${new Date().toISOString().slice(0, 10)}"></label>
+    <label>Your age<select name="age" required><option value="" disabled ${S.profile ? "" : "selected"}>Select your age</option>${Array.from({ length: 88 }, (_, i) => i + 13).map(a => `<option value="${a}" ${S.profile && Math.floor(ageOf(S.profile)) === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
     <div class="lbl">Sex at birth <span class="opt">helps personalize your estimates</span></div>
     <div class="seg" data-name="sex">${[['female', 'Female'], ['male', 'Male'], ['other', 'Prefer not']].map(([v, l]) => `<button type="button" data-v="${v}" class="${(p.sex || 'other') === v ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="lbl">Body <span class="opt">optional, adds BMI to the model</span></div>
@@ -276,8 +279,10 @@ function renderOnboard(edit) {
     let height = null, weight = null;
     if (units === 'metric') { height = +fd.get('hcm') || null; weight = +fd.get('wkg') || null; }
     else { const ft = +fd.get('hft') || 0, inch = +fd.get('hin') || 0; height = ft || inch ? (ft * 12 + inch) * 2.54 : null; weight = +fd.get('wlb') ? +fd.get('wlb') / 2.20462 : null; }
-    if (!fd.get('dob')) { toast('Add your date of birth'); return; }
-    S.profile = { name: String(fd.get('name') || '').trim(), dob: fd.get('dob'), sex: segv('sex'), units, height, weight };
+    if (!fd.get('age')) { toast('Select your age'); return; }
+    const age = +fd.get('age'), prevAge = S.profile ? Math.floor(ageOf(S.profile)) : null;
+    const keepAge = S.profile && S.profile.age && prevAge === age;
+    S.profile = { age: keepAge ? S.profile.age : age, ageAt: keepAge ? S.profile.ageAt : Date.now(), sex: segv('sex'), units, height, weight };
     save(); buzz(15);
     document.body.classList.remove('no-tabs');
     location.hash = edit ? '#/you' : '#/scan';
@@ -289,7 +294,7 @@ function renderPulse() {
   setTab('pulse');
   const all = sorted();
   if (!all.length) {
-    const nm = S.profile.name ? `, ${esc(S.profile.name)}` : '';
+    const nm = '';
     view().innerHTML = `${header()}
       <section class="card hero center">
         <div class="eyebrow">Welcome${nm}</div>
@@ -301,12 +306,11 @@ function renderPulse() {
   }
   const a = current(), g = goal(), last = all[all.length - 1];
   const reach = a.protocol.slice(0, 3).reduce((t, c) => t + c.gain, 0);
-  const name = S.profile.name ? `, ${esc(S.profile.name)}` : '';
   const yrsRows = Object.entries(a.yrs).filter(([, v]) => Math.abs(v) > .04).sort((p, q) => q[1] - p[1]);
   const maxAbs = Math.max(1, ...yrsRows.map(([, v]) => Math.abs(v)));
   const stops = a.protocol.filter(c => c.x < .5).slice(0, 2);
   view().innerHTML = `${header()}
-  <div class="greet">Last scan ${fmtDT(last.t)}${name}</div>
+  <div class="greet">Last scan ${fmtDT(last.t)}</div>
   <section class="card hero" style="--i:0">
     <div class="hero-top">
       ${ring(a.score / 100, { size: 200, stroke: 14, inner: `<div class="eyebrow tight">Life Force</div><div class="big num" data-count="${a.score}">0</div><div class="unit">${verdict(a.score)}</div>` })}
@@ -559,7 +563,7 @@ const TOPICS = [
   { re: /(longer|lifespan|longevity|live long|years|aging|ageing|life expectancy|\bdie\b|death)/i, f: c => { if (!c.a) return reply('Run a scan first.', 'One quick scan and I\'ll show which habits can add the most healthy years for you.', '<a href="#/scan">Start a 45-sec scan →</a>', 'li2018'); const top = c.a.protocol.slice(0, 3); return reply('Your best levers for a longer, healthier life', `In a large US study, five habits (no smoking, healthy weight, 30+ min a day of activity, moderate alcohol and a quality diet) were linked to 12–14 extra years. Your biggest open levers are: ${top.map(t => `<b>${FACTORS[t.f].name}</b> (+${t.gain.toFixed(1)} yrs)`).join(', ') || 'none. You are near the ceiling'}.`, top[0] ? esc(ACTIONS[top[0].f].do) : 'Keep stacking days.', 'li2018'); } },
   { re: /(score|how am i|status|progress|goal|doing)/i, f: c => { if (!c.a) return reply('No data yet.', 'Run your first scan and I\'ll read your numbers instantly.', '<a href="#/scan">Start scan →</a>'); const g = goal(); return reply(`Life Force <span class="num">${c.a.score}</span> · Mind <span class="num">${Math.round(c.a.mind * 100)}</span> · Body <span class="num">${Math.round(c.a.body * 100)}</span>`, `Based on your last ${c.a.n} scan${c.a.n > 1 ? 's' : ''}. Immune readiness is ${c.a.immune}% and injury resilience ${c.a.injury}%.${g ? ` Monthly goal: habit score ${g.cur.toFixed(0)} → ${g.target.toFixed(0)} (${Math.round(g.progress * 100)}% there, ${g.daysLeft} days left).` : ''}`, c.a.protocol[0] ? esc(ACTIONS[c.a.protocol[0].f].do) : null); } },
   { re: /(today|plan|what should|do now|advice|help|tips?|what can i)/i, f: c => { if (!c.a) return reply('Start with a scan.', 'Give me 45 seconds of answers and I\'ll build today\'s protocol from the evidence.', '<a href="#/scan">Start scan →</a>'); return `<div class="r-h">Today's protocol, ranked by years at stake</div>${c.a.protocol.slice(0, 3).map((p, i) => `<div class="do"><span>${i + 1} · +${p.gain.toFixed(1)} YRS</span>${esc(ACTIONS[p.f].do)} ${cite(ACTIONS[p.f].study)}</div>`).join('') || '<div>You are near the ceiling everywhere. Maintain.</div>'}`; } },
-  { re: /^(hi|hey|hello|yo|sup|hiya|good (morning|evening|afternoon))\b/i, f: c => reply(`Hey${S.profile && S.profile.name ? ' ' + esc(S.profile.name) : ''}. What's going on?`, 'Tell me your symptoms, where it hurts, or how you feel ("headache since lunch", "lower back pain for weeks", "slept 5 hours") and I\'ll tell you what the medical research says, straight away.', null) }
+  { re: /^(hi|hey|hello|yo|sup|hiya|good (morning|evening|afternoon))\b/i, f: c => reply(`Hey there. What's going on?`, 'Tell me your symptoms, where it hurts, or how you feel ("headache since lunch", "lower back pain for weeks", "slept 5 hours") and I\'ll tell you what the medical research says, straight away.', null) }
 ];
 function coachAnswer(text) {
   const c = coachCtx(); c.text = text;
@@ -638,8 +642,7 @@ function renderYou() {
   const p = S.profile, b = bmiOf(p);
   view().innerHTML = `${header('You')}
   <section class="card"><div class="card-h"><div class="eyebrow">Profile</div><a class="link" href="#/profile">Edit</a></div>
-    <div class="kv"><span>Name</span><b>${esc(p.name || '—')}</b></div>
-    <div class="kv"><span>Age</span><b class="num">${ageOf(p).toFixed(1)}</b></div>
+    <div class="kv"><span>Age</span><b class="num">${Math.floor(ageOf(p))}</b></div>
     <div class="kv"><span>Sex at birth</span><b>${p.sex === 'female' ? 'Female' : p.sex === 'male' ? 'Male' : 'Not set'}</b></div>
     <div class="kv"><span>BMI</span><b class="num">${b ? b.toFixed(1) : '—'}</b></div>
 </section>
