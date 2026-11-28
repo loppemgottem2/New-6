@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const { STUDIES, QUESTIONS, PICKS, FACTORS, RISKS, ACTIONS } = window.LF;
+const { STUDIES, QUESTIONS, PICKS, FACTORS, RISKS, ACTIONS, REGIONS, PAIN_TYPES, PAIN_DURS } = window.LF;
 
 /* ---------- utils ---------- */
 const KEY = 'lifeforce.v1';
@@ -19,7 +19,7 @@ const cite = id => id && STUDIES[id] ? `<button class="cite" data-study="${id}">
 const goodHue = g => Math.round(g * 145); // 0 red → 145 green
 
 /* ---------- storage ---------- */
-const blank = () => ({ v: 1, profile: null, checkins: [], chat: [], settings: { goalPct: 5 } });
+const blank = () => ({ v: 1, profile: null, checkins: [], chat: [], bodyMaps: [], settings: { goalPct: 5 } });
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
@@ -235,10 +235,11 @@ const verdict = s => s >= 80 ? 'Thriving' : s >= 65 ? 'Doing great' : s >= 50 ? 
 const view = () => $('#view');
 function setTab(name) { $$('#tabbar [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); }
 
+function avatar() { const n = S.profile && S.profile.name ? S.profile.name.trim()[0].toUpperCase() : ''; return `<a class="avatar" href="#/you" aria-label="You">${n ? esc(n) : icon('you')}</a>`; }
 function header(sub) {
   const st = streak();
   return `<header class="top"><div class="brand"><span class="logo"></span><span>LIFE FORCE</span></div>
-    <div class="top-meta">${sub ? esc(sub) : new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}${st ? ` · <span class="streak">${st}d streak</span>` : ''}</div></header>`;
+    <div class="top-meta">${sub ? esc(sub) : new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}${st ? ` · <span class="streak">${st}d streak</span>` : ''}${avatar()}</div></header>`;
 }
 
 function renderOnboard(edit) {
@@ -248,7 +249,7 @@ function renderOnboard(edit) {
   const imp = p.units === 'imperial';
   const ft = p.height ? Math.floor(p.height / 2.54 / 12) : '', inch = p.height ? Math.round(p.height / 2.54 - Math.floor(p.height / 2.54 / 12) * 12) : '';
   view().innerHTML = `
-  ${edit ? header('Profile') : `<div class="hero-onboard"><div class="logo big"></div><h1>LIFE FORCE</h1><p>Your health, scored in real time. Answer 12 quick 1–10 questions and instantly see what is adding or costing you years, based on published research.</p></div>`}
+  ${edit ? header('Profile') : `<div class="hero-onboard"><div class="logo big"></div><h1>LIFE FORCE</h1><p>Like a research-based doctor in your pocket. Check in on mood and body in under a minute, mark where it hurts, and get instant advice drawn from published medical research.</p></div>`}
   <form class="card form" id="pf">
     <div class="eyebrow">${edit ? 'Edit profile' : '30-second setup'}</div>
     <label>Name <span class="opt">optional</span><input name="name" maxlength="40" value="${esc(p.name || '')}" autocomplete="given-name"></label>
@@ -349,6 +350,7 @@ function renderPulse() {
       return `<button class="risk" data-study="${r.study}"><span class="rname">${r.name}</span><span class="ybar"><span class="ymid"></span><span class="yfill ${pct <= 0 ? 'pos' : 'neg'}" style="${pct <= 0 ? `left:${50 - w}%` : 'left:50%'};width:${w}%"></span></span><span class="rval num ${pct <= 0 ? 'pos' : 'neg'}">${pct <= 0 ? '↓' : '↑'}${Math.abs(pct)}%</span></button>`; }).join('')}
   </section>
 
+  ${bodyCard()}
   <section class="card gauges" style="--i:7">
     ${gauge(a.immune, 'Immune readiness', 'g-mind')}
     ${gauge(a.injury, 'Injury resilience', 'g-body')}
@@ -363,13 +365,17 @@ function disclaimer() {
 }
 
 /* ----- scan ----- */
+let pendingScan = null;
 function renderScan(params) {
   setTab('scan');
   const editId = params.get('id');
   const editing = editId ? S.checkins.find(e => e.id === editId) : null;
   const all = sorted(), last = all[all.length - 1];
   const seed = editing || last;
-  const draft = { answers: seed ? { ...seed.answers } : {}, smoking: seed ? seed.smoking : null, alcohol: seed ? seed.alcohol : null };
+  const draft = !editing && pendingScan ? pendingScan : { answers: seed ? { ...seed.answers } : {}, smoking: seed ? seed.smoking : null, alcohol: seed ? seed.alcohol : null, notes: editing && editing.notes ? { ...editing.notes } : {} };
+  if (!draft.notes) draft.notes = {};
+  if (!editing) pendingScan = draft;
+  const noteUI = id => { const v = draft.notes[id] || ''; return `<button type="button" class="note-btn" data-note="${id}">✎ ${v ? 'Edit your description' : 'Describe it'}</button><textarea class="note ${v ? '' : 'hide'}" data-note-for="${id}" rows="2" maxlength="600" placeholder="Describe it in your own words…">${esc(v)}</textarea>`; };
   const history = all.filter(e => !editing || e.id !== editing.id);
   const groups = [['mind', 'Mind'], ['body', 'Body']];
   const chips = (q, v) => Array.from({ length: 10 }, (_, i) => {
@@ -383,11 +389,14 @@ function renderScan(params) {
       <div class="q-h"><span class="q-l">${q.label}</span><span class="q-a">${esc(q.ask)}</span></div>
       <div class="scale">${chips(q, draft.answers[q.id])}</div>
       <div class="q-ends"><span>${q.lo}</span><span>${q.hi}</span></div>
-      <div class="insight" id="in-${q.id}"></div></div>`).join('')}`).join('')}
+      <div class="insight" id="in-${q.id}"></div>${q.id === 'pain' ? `<a class="bm-link" href="#/body">${bodyIcon()}<span>Mark where it hurts on the body map</span><b>→</b></a>` : ''}${noteUI(q.id)}</div>`).join('')}`).join('')}
   <div class="group-h"><span class="dot life"></span>Lifestyle</div>
   ${PICKS.map(pk => `<div class="q card" data-qcard="${pk.id}"><div class="q-h"><span class="q-l">${pk.label}</span></div>
     <div class="seg pick" data-pick="${pk.id}">${pk.options.map(o => `<button type="button" data-v="${o.v}" class="${draft[pk.id] != null && String(draft[pk.id]) === String(o.v) ? 'on' : ''}">${o.l}</button>`).join('')}</div>
-    <div class="insight" id="in-${pk.id}"></div></div>`).join('')}
+    <div class="insight" id="in-${pk.id}"></div>${noteUI(pk.id)}</div>`).join('')}
+  <div class="group-h"><span class="dot mind"></span>In your own words</div>
+  <div class="q card"><div class="q-h"><span class="q-a">Anything else going on? Symptoms, what happened today, how you really feel. The doc reads this.</span></div>
+    <textarea class="note" data-note-for="general" rows="3" maxlength="1500" placeholder="e.g. Headache since lunch, slept badly, stressed about work…">${esc(draft.notes.general || '')}</textarea></div>
   ${editing ? `<label class="card when">Date & time<input type="datetime-local" id="when" value="${toLocalInput(editing.t)}"></label>` : ''}
   <div class="live" id="live"></div>
   `;
@@ -413,7 +422,14 @@ function renderScan(params) {
     el.className = 'insight show ' + key;
     el.innerHTML = `<span class="pip"></span><div>${esc(t)} ${cite(st)}</div>`;
   }
+  view().addEventListener('input', e => {
+    const t = e.target.closest('[data-note-for]'); if (!t) return;
+    draft.notes[t.dataset.noteFor] = t.value;
+    const btn = $(`.note-btn[data-note="${t.dataset.noteFor}"]`); if (btn) btn.textContent = '✎ ' + (t.value.trim() ? 'Edit your description' : 'Describe it');
+  });
   view().addEventListener('click', e => {
+    const nb = e.target.closest('.note-btn');
+    if (nb) { const t = $(`[data-note-for="${nb.dataset.note}"]`); t.classList.toggle('hide'); if (!t.classList.contains('hide')) t.focus(); return; }
     const b = e.target.closest('.n');
     if (b) {
       buzz(6);
@@ -439,12 +455,14 @@ function renderScan(params) {
   function submit() {
     if (!complete()) return;
     buzz(20);
+    const notes = {}; for (const [k, v] of Object.entries(draft.notes)) if (v && v.trim()) notes[k] = v.trim();
     if (editing) {
-      Object.assign(editing, { answers: { ...draft.answers }, smoking: draft.smoking, alcohol: draft.alcohol });
+      Object.assign(editing, { answers: { ...draft.answers }, smoking: draft.smoking, alcohol: draft.alcohol, notes });
       const w = $('#when'); if (w && w.value) { const t = new Date(w.value).getTime(); if (!isNaN(t)) editing.t = t; }
       save(); toast('Scan updated'); location.hash = '#/trends';
     } else {
-      const e = { id: uid(), t: Date.now(), answers: { ...draft.answers }, smoking: draft.smoking, alcohol: draft.alcohol };
+      const e = { id: uid(), t: Date.now(), answers: { ...draft.answers }, smoking: draft.smoking, alcohol: draft.alcohol, notes };
+      pendingScan = null;
       S.checkins.push(e); save(); location.hash = '#/result?id=' + e.id;
     }
   }
@@ -453,6 +471,14 @@ function renderScan(params) {
 function toLocalInput(t) { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 
 /* ----- result ----- */
+function noteLabel(k) { return k === 'general' ? 'In your own words' : Q[k] ? Q[k].label : (PICKS.find(p => p.id === k) || {}).label || k; }
+function notesCard(e) {
+  const list = Object.entries(e.notes || {}).filter(([, v]) => v);
+  if (!list.length) return '';
+  return `<section class="card" style="--i:3"><div class="eyebrow">What you described</div>
+    ${list.map(([k, v]) => `<div class="note-view"><b>${esc(noteLabel(k))}</b><div>${esc(v)}</div></div>`).join('')}
+    ${[...new Set(list.map(([, v]) => coachAnswer(v)))].slice(0, 3).map(r => `<div class="doc-read"><div class="eyebrow">The doc's read</div>${r}</div>`).join('')}</section>`;
+}
 function renderResult(params) {
   setTab('scan');
   const all = sorted(), idx = all.findIndex(e => e.id === params.get('id'));
@@ -480,7 +506,8 @@ function renderResult(params) {
   ${top ? `<section class="card focus-card" style="--i:2"><div class="eyebrow">Your #1 move right now</div>
     <div class="focus-t">${esc(ACTIONS[top.f].do)}</div>
     <div class="row between"><span class="muted small">${FACTORS[top.f].name} · up to <b class="pos">+${top.gain.toFixed(1)} yrs</b> if kept up</span>${cite(ACTIONS[top.f].study)}</div></section>` : ''}
-  <div class="row gap"><a class="btn ghost" href="#/coach">Ask coach</a><a class="btn primary" href="#/pulse">Open Pulse</a></div>
+  ${notesCard(e)}
+  <div class="row gap"><a class="btn ghost" href="#/coach">Ask the doc</a><a class="btn primary" href="#/pulse">Open Pulse</a></div>
   ${disclaimer()}`;
   animate(view());
 }
@@ -500,7 +527,21 @@ function stat(a, f, label) {
 function reply(h, body, act, st, extra = '') {
   return `<div class="r-h">${h}</div><div>${body}</div>${act ? `<div class="do"><span>DO NOW</span>${act}</div>` : ''}${extra}${st ? `<div class="r-cite">${cite(st)}</div>` : ''}`;
 }
+const REGION_WORDS = [
+  ['head', /(head ?ache|headache|migraine|\bhead\b|temple)/i], ['neck', /\bneck\b/i], ['shoulder', /shoulder(?! blade)/i],
+  ['upperback', /(upper back|shoulder blade|mid ?back)/i], ['lowerback', /(lower back|\bback\b|spine|sciatica|tailbone)/i],
+  ['chest', /\bchest\b|\bribs?\b/i], ['abdomen', /(stomach|belly|abdom|\bgut\b|bloat|cramps?\b|nausea|indigestion)/i],
+  ['hip', /\b(hips?|glutes?|butt)\b/i], ['wrist', /(wrist|\bhands?\b|fingers?|carpal|thumb)/i], ['arm', /(\barms?\b|elbow|biceps?|triceps?)/i],
+  ['knee', /\bknees?\b/i], ['thigh', /(thigh|hamstring|\bquads?\b|groin)/i], ['calf', /(\bcalf|calves|\bshins?\b)/i], ['foot', /(\bfoot|\bfeet|heel|ankle|\btoes?\b|plantar)/i]
+];
+function regionReply(key) {
+  const R = REGIONS[key], map = latestMap();
+  const mine = map ? map.dots.filter(d => regionOf(d).key === key) : [];
+  const mapLine = mine.length ? `<div class="stat-line">On your body map (${fmtDate(map.t)}): ${mine.map(d => `<b>${esc(regionOf(d).label)}</b> ${d.level}/10, ${esc((d.type || '').toLowerCase())}${d.dur ? ', for ' + d.dur : ''}`).join('; ')}.</div>` : `<div class="stat-line"><a href="#/body">Mark it on your body map →</a> so I can track it over time.</div>`;
+  return reply(`${R.front}: what the research says`, `<ul class="tips">${R.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`, null, R.study, mapLine + `<div class="check">${esc(R.check)}</div>`);
+}
 const TOPICS = [
+  { re: /(pain|hurt|sore|ache|aching|injur|sprain|strain|stiff|swollen|tender|throb|numb|tingl|headache|migraine|cramp|nausea|bloat|stomach)/i, f: c => { const hit = REGION_WORDS.find(([, re]) => re.test(c.text)); return hit ? regionReply(hit[0]) : null; } },
   { re: /\b(water|hydrat|thirst|dehydrat)/i, f: c => reply('Hydration is a quiet longevity lever.', 'In a 25-year study, adults with markers of low fluid intake had up to 39% higher chronic disease risk and aged faster biologically.', 'Drink a full glass now, and keep a bottle in sight for the rest of the day.', 'dmitrieva2023', stat(c.a, 'hydration', 'hydration')) },
   { re: /(smok|vape|vaping|cigarette|nicotine|tobacco)/i, f: c => reply('This is the biggest single lever you have.', 'Smoking costs about 10 years of life. Quitting at 30 wins back about 10 years, at 40 about 9 and at 50 about 6. Quit-smoking services plus nicotine replacement roughly double success rates compared with willpower alone.', 'Set a quit date within 7 days and tell one person about it.', 'doll2004', stat(c.a, 'smoking', 'smoke-free score')) },
   { re: /(alcohol|beer|wine|vodka|drunk|hangover|booze|drinks?\b)/i, f: c => reply('Alcohol has a clear threshold.', 'Above about 7 drinks a week, mortality climbs. 8–14 a week is linked to 1–2 fewer years of life, and 15 or more to 4–5 fewer.', 'Make 3 days this week alcohol-free, and alternate every drink with water.', 'wood2018', stat(c.a, 'alcohol', 'alcohol score')) },
@@ -508,7 +549,7 @@ const TOPICS = [
   { re: /(stress|anxious|anxiety|panic|overwhelm|nervous|worried|worry|tense|burn ?out)/i, f: c => reply('Let\'s bring your nervous system down, fast.', 'Slow breathing with a long exhale activates your parasympathetic system within minutes. Over time, high stress raises infection risk and mortality, and mindfulness training measurably reduces anxiety.', '5 rounds right now: 4 seconds in through the nose, 6 seconds out. Then name the one thing you can control today.', 'goyal2014', stat(c.a, 'calm', 'stress-control score')) },
   { re: /(sad|depress|\bdown\b|low mood|feel low|unmotivated|empty|hopeless|crying|numb|miserable)/i, f: c => reply('Low mood responds to action before motivation shows up.', 'A 2024 BMJ meta-analysis found walking or jogging, yoga and strength training among the most effective treatments for depression. Even half the recommended activity is linked to 18% lower depression risk.', 'Get outside for a 10-minute walk in daylight, now, before you think about it. If low mood lasts more than 2 weeks, talk to a doctor or therapist.', 'noetel2024', stat(c.a, 'mood', 'mood')) },
   { re: /(lonely|alone|isolat|no friends|nobody|left out)/i, f: c => reply('Connection is a health metric, not a luxury.', 'Strong social relationships are linked to about 50% higher odds of survival, an effect comparable to quitting smoking.', 'Send one message right now: "Thinking of you, coffee this week?"', 'holt2010', stat(c.a, 'connection', 'connection')) },
-  { re: /(pain|hurt|sore|ache|\bback\b|knee|neck|shoulder|injur|sprain|strain)/i, f: c => reply('Let\'s handle pain smart.', 'For most non-specific back and neck pain, staying gently active beats bed rest. Strength training long-term cuts sports injuries to under a third. See a clinician if pain is severe, follows an injury, comes with numbness, weakness or fever, or isn\'t improving after a couple of weeks.', 'Do 10 minutes of easy walking or gentle mobility today. Pain should stay at 3/10 or below while you move.', 'lauersen2014', stat(c.a, 'comfort', 'pain-free score')) },
+  { re: /(pain|hurt|sore|ache|\bback\b|knee|neck|shoulder|injur|sprain|strain)/i, f: c => reply('Let\'s handle pain smart.', 'For most non-specific back and neck pain, staying gently active beats bed rest. Strength training long-term cuts sports injuries to under a third. See a clinician if pain is severe, follows an injury, comes with numbness, weakness or fever, or isn\'t improving after a couple of weeks.', 'Do 10 minutes of easy walking or gentle mobility today. Pain should stay at 3/10 or below while you move.', 'lauersen2014', stat(c.a, 'comfort', 'pain-free score') + '<div class="stat-line"><a href="#/body">Mark exactly where on your body map →</a></div>') },
   { re: /(\beat|food|diet|sugar|junk|snack|hungry|meal|protein|vegan|carb|fast food|nutrition)/i, f: c => reply('Food is the second-biggest lever in your model.', 'Diet modelling suggests moving from a typical Western diet to an optimized one (legumes, whole grains, nuts, fruit and veg; less processed and red meat) could add up to about 10 years if started young. Heavy ultra-processed food intake is linked to about 50% higher cardiovascular death risk.', 'Add one portion of beans, lentils or chickpeas today, and swap one packaged snack for fruit or nuts.', 'fadnes2022', stat(c.a, 'nutrition', 'nutrition')) },
   { re: /(exercise|workout|\bgym|\brun|\bwalk|\blift|cardio|steps|\btrain|sport|\bfit)/i, f: c => reply('Movement has the highest return in medicine.', 'Just 15 min a day is linked to about 3 extra years of life. 8,000–10,000 steps a day (6,000–8,000 if you\'re 60+) is linked to 40–53% lower mortality. Add 30–60 min a week of strength work for another 10–20%.', 'Today: a 20-min brisk walk, plus 2 rounds of squats, push-ups and a plank.', 'paluch2022', stat(c.a, 'movement', 'movement') + stat(c.a, 'strength', 'strength')) },
   { re: /(coffee|caffeine|energy|sluggish|fatigue|drained|no energy)/i, f: c => reply('Energy is downstream of the basics.', 'Low energy usually comes from sleep debt, dehydration or too little movement. Caffeine within about 6 hours of bedtime can cut sleep quality, which makes tomorrow worse.', 'Drink a glass of water, take a 10-minute walk in daylight, and move your last coffee to before 2 pm.', 'cappuccio2010', stat(c.a, 'energy', 'energy')) },
@@ -518,23 +559,22 @@ const TOPICS = [
   { re: /(longer|lifespan|longevity|live long|years|aging|ageing|life expectancy|\bdie\b|death)/i, f: c => { if (!c.a) return reply('Run a scan first.', 'One quick scan and I\'ll show which habits can add the most healthy years for you.', '<a href="#/scan">Start a 45-sec scan →</a>', 'li2018'); const top = c.a.protocol.slice(0, 3); return reply('Your best levers for a longer, healthier life', `In a large US study, five habits (no smoking, healthy weight, 30+ min a day of activity, moderate alcohol and a quality diet) were linked to 12–14 extra years. Your biggest open levers are: ${top.map(t => `<b>${FACTORS[t.f].name}</b> (+${t.gain.toFixed(1)} yrs)`).join(', ') || 'none. You are near the ceiling'}.`, top[0] ? esc(ACTIONS[top[0].f].do) : 'Keep stacking days.', 'li2018'); } },
   { re: /(score|how am i|status|progress|goal|doing)/i, f: c => { if (!c.a) return reply('No data yet.', 'Run your first scan and I\'ll read your numbers instantly.', '<a href="#/scan">Start scan →</a>'); const g = goal(); return reply(`Life Force <span class="num">${c.a.score}</span> · Mind <span class="num">${Math.round(c.a.mind * 100)}</span> · Body <span class="num">${Math.round(c.a.body * 100)}</span>`, `Based on your last ${c.a.n} scan${c.a.n > 1 ? 's' : ''}. Immune readiness is ${c.a.immune}% and injury resilience ${c.a.injury}%.${g ? ` Monthly goal: habit score ${g.cur.toFixed(0)} → ${g.target.toFixed(0)} (${Math.round(g.progress * 100)}% there, ${g.daysLeft} days left).` : ''}`, c.a.protocol[0] ? esc(ACTIONS[c.a.protocol[0].f].do) : null); } },
   { re: /(today|plan|what should|do now|advice|help|tips?|what can i)/i, f: c => { if (!c.a) return reply('Start with a scan.', 'Give me 45 seconds of answers and I\'ll build today\'s protocol from the evidence.', '<a href="#/scan">Start scan →</a>'); return `<div class="r-h">Today's protocol, ranked by years at stake</div>${c.a.protocol.slice(0, 3).map((p, i) => `<div class="do"><span>${i + 1} · +${p.gain.toFixed(1)} YRS</span>${esc(ACTIONS[p.f].do)} ${cite(ACTIONS[p.f].study)}</div>`).join('') || '<div>You are near the ceiling everywhere. Maintain.</div>'}`; } },
-  { re: /^(hi|hey|hello|yo|sup|hiya|good (morning|evening|afternoon))\b/i, f: c => reply(`Hey${S.profile && S.profile.name ? ' ' + esc(S.profile.name) : ''}. What's going on?`, 'Tell me how you feel or what you did ("slept 5 hours", "stressed about work", "back hurts") and I\'ll give you the evidence-based move straight away.', null) }
+  { re: /^(hi|hey|hello|yo|sup|hiya|good (morning|evening|afternoon))\b/i, f: c => reply(`Hey${S.profile && S.profile.name ? ' ' + esc(S.profile.name) : ''}. What's going on?`, 'Tell me your symptoms, where it hurts, or how you feel ("headache since lunch", "lower back pain for weeks", "slept 5 hours") and I\'ll tell you what the medical research says, straight away.', null) }
 ];
 function coachAnswer(text) {
-  const c = coachCtx();
-  const t = TOPICS.find(t => t.re.test(text));
-  if (t) return t.f(c);
+  const c = coachCtx(); c.text = text;
+  for (const t of TOPICS) if (t.re.test(text)) { const out = t.f(c); if (out) return out; }
   if (c.a && c.a.protocol[0]) { const p = c.a.protocol[0]; return reply('I don\'t have a specific read on that yet, but here is your highest-value move.', `Based on your scans, <b>${FACTORS[p.f].name}</b> has the most years at stake (+${p.gain.toFixed(1)}).`, esc(ACTIONS[p.f].do), ACTIONS[p.f].study, '<div class="muted small">Try: sleep, stress, mood, pain, food, exercise, alcohol, smoking, energy, focus, lifespan.</div>'); }
   return reply('Tell me more.', 'Try mentioning sleep, stress, mood, pain, food, exercise, alcohol, smoking, energy or focus. Or run a scan so I can personalize everything.', '<a href="#/scan">Start scan →</a>');
 }
 function renderCoach() {
   setTab('coach');
   if (!S.chat.length) S.chat.push({ who: 'ai', html: coachAnswer('hi'), t: Date.now() });
-  const quick = ['What should I do today?', 'I slept badly', 'I\'m stressed', 'I feel low', 'How do I live longer?', 'My back hurts'];
-  view().innerHTML = `<header class="top"><div class="brand"><span class="logo"></span><span>COACH</span></div><div class="top-meta"><span class="live-dot"></span>online · instant</div></header>
+  const quick = ['What should I do today?', 'My lower back hurts', 'I have a headache', 'My knee hurts', 'I slept badly', 'I\'m stressed', 'Stomach ache', 'How do I live longer?'];
+  view().innerHTML = `<header class="top"><div class="brand"><span class="logo"></span><span>RESEARCH DOC</span></div><div class="top-meta"><span class="live-dot"></span>medical research · instant${avatar()}</div></header>
     <div class="chat" id="chat">${S.chat.map(m => bubble(m)).join('')}</div>
     <div class="quick" id="quick">${quick.map(q => `<button>${q}</button>`).join('')}</div>
-    <form class="composer" id="composer"><input id="msg" placeholder="Tell me how you feel or what you did…" autocomplete="off" maxlength="300"><button class="send" aria-label="Send">${icon('pulse')}</button></form>`;
+    <form class="composer" id="composer"><input id="msg" placeholder="Describe symptoms, pain or how you feel…" autocomplete="off" maxlength="300"><button class="send" aria-label="Send">${icon('pulse')}</button></form>`;
   const chat = $('#chat');
   const scroll = () => { view().scrollTop = view().scrollHeight; };
   scroll();
@@ -581,7 +621,7 @@ function renderTrends(params) {
       return `<div class="sp"><div class="sp-h"><span>${q.label}</span><b class="num" style="color:hsl(${goodHue(g)} 70% 42%)">${v ?? '–'}</b></div>${spark(vals, `hsl(${goodHue(avg(vals) ?? .5)} 70% 42%)`)}</div>`; }).join('')}
   </div></section>
   <section class="card"><div class="card-h"><div class="eyebrow">History</div><span class="muted small">${all.length} scan${all.length > 1 ? 's' : ''}</span></div>
-    ${[...all].reverse().map(e => { const s = entryScore(e); return `<div class="hist"><div class="hist-s num" style="--h:${goodHue(s / 100)}">${s}</div><div class="hist-d"><div>${fmtDT(e.t)}</div><div class="muted small">Mood ${e.answers.mood} · Sleep ${e.answers.sleep} · Move ${e.answers.movement}</div></div><a class="icon-btn" href="#/scan?id=${e.id}" aria-label="Edit">Edit</a><button class="icon-btn del" data-del="${e.id}" aria-label="Delete">✕</button></div>`; }).join('')}
+    ${[...all].reverse().map(e => { const s = entryScore(e); return `<div class="hist"><div class="hist-s num" style="--h:${goodHue(s / 100)}">${s}</div><div class="hist-d"><div>${fmtDT(e.t)}</div><div class="muted small">Mood ${e.answers.mood} · Sleep ${e.answers.sleep} · Pain ${e.answers.pain}${e.notes && Object.keys(e.notes).length ? ' · <span class="has-note">✎ described</span>' : ''}</div></div><a class="icon-btn" href="#/scan?id=${e.id}" aria-label="Edit">Edit</a><button class="icon-btn del" data-del="${e.id}" aria-label="Delete">✕</button></div>`; }).join('')}
   </section>`}`;
   animate(view());
   view().onclick = e => {
@@ -606,9 +646,9 @@ function renderYou() {
   <section class="card"><div class="eyebrow">Monthly goal intensity</div><p class="muted small">How much you want to raise your healthy-habit score this month.</p>
     <div class="seg" id="gp">${[3, 5, 10, 15].map(v => `<button data-v="${v}" class="${S.settings.goalPct === v ? 'on' : ''}">+${v}%</button>`).join('')}</div></section>
   <section class="card"><div class="eyebrow">Your data</div>
-    <p class="muted small">${S.checkins.length} scans and ${S.chat.length} coach messages are saved on this device only, never uploaded. You can edit any scan in Trends → History.</p>
+    <p class="muted small">${S.checkins.length} scans, ${(S.bodyMaps || []).length} body maps and ${S.chat.length} doc messages are saved on this device only, never uploaded. You can edit any scan in Trends → History.</p>
     <button class="btn ghost full" id="exp">Export my data (JSON)</button>
-    <button class="btn ghost full" id="clrchat">Clear coach chat</button>
+    <button class="btn ghost full" id="clrchat">Clear doc chat</button>
     <button class="btn danger full" id="erase">Erase everything</button></section>
   <section class="card"><div class="eyebrow">Evidence library</div><p class="muted small">Every estimate in Life Force comes from these studies. Tap one to read it.</p>
     <div class="lib">${Object.entries(STUDIES).map(([id, s]) => `<button data-study="${id}">${esc(s.cite)}</button>`).join('')}</div></section>
@@ -620,11 +660,137 @@ function renderYou() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'life-force-data.json'; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
-  $('#clrchat').onclick = () => confirmSheet('Clear coach chat?', 'Your scans stay. Only the conversation is removed.', 'Clear', () => { S.chat = []; save(); toast('Chat cleared'); route(); });
+  $('#clrchat').onclick = () => confirmSheet('Clear doc chat?', 'Your scans stay. Only the conversation is removed.', 'Clear', () => { S.chat = []; save(); toast('Chat cleared'); route(); });
   $('#erase').onclick = () => confirmSheet('Erase everything?', 'This permanently deletes your profile, every scan and the coach chat from this device. It cannot be undone.', 'Erase all', () => {
     try { localStorage.removeItem(KEY); } catch (e) {}
     S = blank(); toast('All data erased'); location.hash = '#/'; route();
   });
+}
+
+/* ----- body map ----- */
+const LIMB = `<path class="bp" data-part="arm" d="M57 88 Q40 92 38 118 L30 200 L26 258 Q26 268 36 268 Q42 266 44 256 L52 198 L60 128 Z"/><ellipse class="bp" data-part="hand" cx="33" cy="283" rx="9" ry="15"/><path class="bp" data-part="leg" d="M62 236 Q80 246 99 244 L97 330 L94 410 Q92 420 84 420 Q76 420 76 410 L70 330 Q62 280 62 236 Z"/><ellipse class="bp" data-part="foot" cx="85" cy="428" rx="13" ry="7"/>`;
+const SILHOUETTE = `<ellipse class="bp" data-part="head" cx="100" cy="34" rx="23" ry="27"/><rect class="bp" data-part="neck" x="89" y="56" width="22" height="24" rx="8"/><path class="bp" data-part="torso" d="M58 86 Q100 72 142 86 Q150 92 148 122 Q142 168 136 200 Q140 220 140 238 Q100 252 60 238 Q60 220 64 200 Q58 168 52 122 Q50 92 58 86 Z"/>${LIMB}<g transform="translate(200 0) scale(-1 1)">${LIMB}</g>`;
+const painColor = lv => `hsl(${goodHue(1 - (lv - 1) / 9)} 78% 58%)`;
+const bodyIcon = () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="bi"><circle cx="12" cy="4.5" r="2.5"/><path d="M12 8v7m0 0-3 6m3-6 3 6M6 10.5l6-1 6 1"/></svg>`;
+function bodySvg(side, dots, { mini = false, ghost = [], sel = -1 } = {}) {
+  const detail = side === 'front' ? `<path class="bd" d="M84 118 Q100 126 116 118 M100 178 v3"/>` : `<path class="bd" d="M100 90 V230 M72 104 Q82 124 93 112 M128 104 Q118 124 107 112 M76 232 Q100 222 124 232"/>`;
+  const L = side === 'front' ? ['R', 'L'] : ['L', 'R'];
+  return `<svg class="body-svg${mini ? ' mini' : ''}" viewBox="0 0 200 445" data-side="${side}" role="img" aria-label="${side} of body">
+    <g class="sil">${SILHOUETTE}</g>${detail}
+    ${ghost.filter(d => d.side === side).map(d => `<circle cx="${d.x}" cy="${d.y}" r="8" class="hotdot" fill="${painColor(d.level)}"/>`).join('')}
+    ${dots.map((d, i) => d.side !== side ? '' : `<g class="pdot${i === sel ? ' sel' : ''}" data-i="${i}" transform="translate(${d.x} ${d.y})"><circle class="pd-ring" r="10" fill="${painColor(d.level)}"/><circle r="6.5" fill="${painColor(d.level)}" stroke="#fff" stroke-width="2.2"/>${mini ? '' : `<text y="2.6" class="pd-n">${i + 1}</text>`}</g>`).join('')}
+    ${mini ? '' : `<text x="6" y="16" class="lr">${L[0]}</text><text x="186" y="16" class="lr">${L[1]}</text>`}</svg>`;
+}
+function regionOf(d) {
+  const { x, y, side, part } = d, front = side === 'front', dx = x - 100;
+  let key;
+  if (part === 'head') key = 'head';
+  else if (part === 'neck') key = 'neck';
+  else if (part === 'torso') key = y < 118 && Math.abs(dx) > 26 ? 'shoulder' : y < 150 ? (front ? 'chest' : 'upperback') : y < 205 ? (front ? 'abdomen' : 'lowerback') : (!front && y < 220 ? 'lowerback' : 'hip');
+  else if (part === 'arm') key = y < 108 ? 'shoulder' : y < 205 ? 'arm' : 'wrist';
+  else if (part === 'hand') key = 'wrist';
+  else if (part === 'leg') key = y < 252 ? 'hip' : y < 322 ? 'thigh' : y < 350 ? 'knee' : 'calf';
+  else key = 'foot';
+  const center = ['head', 'neck', 'chest', 'upperback', 'abdomen', 'lowerback'].includes(key) && Math.abs(dx) < 12;
+  const lr = center ? '' : ((dx < 0) === front ? 'Right ' : 'Left ');
+  const nm = front ? REGIONS[key].front : REGIONS[key].back;
+  return { key, label: lr + (lr ? nm.toLowerCase() : nm) };
+}
+const latestMap = () => { const m = [...(S.bodyMaps || [])].sort((a, b) => b.t - a.t); return m[0] || null; };
+function bodyCard() {
+  const m = latestMap();
+  if (!m || !m.dots.length) return `<section class="card bm-card" style="--i:6"><div class="card-h"><div class="eyebrow">Body map</div></div>
+    <p class="muted small">Tap on a body diagram to show exactly where it hurts. You'll get research-based advice for each area, and it's tracked over time.</p><a class="btn ghost full" href="#/body">Open body map</a></section>`;
+  const top = [...m.dots].sort((a, b) => b.level - a.level).slice(0, 3);
+  return `<section class="card bm-card" style="--i:6"><div class="card-h"><div class="eyebrow">Body map · ${fmtDate(m.t)}</div><a class="link" href="#/body">Update</a></div>
+    <div class="bm-row"><div class="bm-mini">${bodySvg('front', m.dots, { mini: true })}${bodySvg('back', m.dots, { mini: true })}</div>
+    <div class="bm-list">${top.map(d => `<div class="bm-item"><span class="lvl" style="background:${painColor(d.level)}">${d.level}</span>${esc(regionOf(d).label)}</div>`).join('')}${m.dots.length > 3 ? `<div class="muted small">+${m.dots.length - 3} more</div>` : ''}</div></div></section>`;
+}
+let bodyDraft = null;
+function renderBody(params) {
+  setTab('body');
+  const editId = params.get('id');
+  const editing = editId ? (S.bodyMaps || []).find(m => m.id === editId) : null;
+  const last = latestMap();
+  if (!bodyDraft || bodyDraft.forId !== (editId || null)) {
+    const src = editing || last;
+    bodyDraft = { forId: editId || null, dots: src ? src.dots.map(d => ({ ...d })) : [], side: 'front', fromLast: !editing && !!last };
+  }
+  const D = bodyDraft;
+  const maps = [...(S.bodyMaps || [])].sort((a, b) => b.t - a.t);
+  const month = maps.filter(m => m.t >= Date.now() - 30 * 864e5);
+  const ghost = month.flatMap(m => m.dots);
+  view().innerHTML = `${header(editing ? 'Editing body map' : 'Body map')}
+  <div class="scan-intro">${editing ? `Editing your map from <b>${fmtDT(editing.t)}</b>.` : D.fromLast && D.dots.length ? 'Started from your last map. <b>Tap a spot to change or remove it.</b>' : '<b>Tap anywhere it hurts.</b> Add as many spots as you need.'}</div>
+  ${pendingScan ? `<a class="btn ghost full back-scan" href="#/scan">← Back to your scan</a>` : ''}
+  <section class="card body-card">
+    <div class="seg" id="side">${['front', 'back'].map(v => `<button data-v="${v}" class="${D.side === v ? 'on' : ''}">${v === 'front' ? 'Front' : 'Back'}</button>`).join('')}</div>
+    <div class="body-wrap" id="bodywrap">${bodySvg(D.side, D.dots)}</div>
+    <div class="muted small center">Dot color = how bad it is. Your left and right are marked at the top.</div>
+  </section>
+  <div id="spots"></div>
+  <div id="advice"></div>
+  <div class="map-bar"><div class="live-in"><div class="live-stats"><div><div class="eyebrow tight">Spots</div><div class="lv num" id="spotn">${D.dots.length}</div></div><div><div class="eyebrow tight">Worst</div><div class="lv num" id="worst">–</div></div></div>
+    <button class="btn primary" id="savemap">${editing ? 'Save changes' : 'Save map'}</button></div></div>
+  ${month.length ? `<section class="card"><div class="card-h"><div class="eyebrow">Last 30 days · hotspots</div><span class="muted small">${month.length} map${month.length > 1 ? 's' : ''}</span></div>
+    <div class="bm-mini hot">${bodySvg('front', [], { mini: true, ghost })}${bodySvg('back', [], { mini: true, ghost })}</div></section>` : ''}
+  ${maps.length ? `<section class="card"><div class="card-h"><div class="eyebrow">Body map history</div></div>
+    ${maps.map(m => { const w = m.dots.reduce((a, d) => Math.max(a, d.level), 0); const regs = [...new Set(m.dots.map(d => REGIONS[regionOf(d).key].front))];
+      return `<div class="hist"><div class="hist-s num" style="--h:${goodHue(1 - (Math.max(w, 1) - 1) / 9)}">${m.dots.length}</div><div class="hist-d"><div>${fmtDT(m.t)}</div><div class="muted small">${esc(regs.join(', ') || 'No pain')}${w ? ` · worst ${w}/10` : ''}</div></div><a class="icon-btn" href="#/body?id=${m.id}">Edit</a><button class="icon-btn del" data-delmap="${m.id}" aria-label="Delete">✕</button></div>`; }).join('')}</section>` : ''}
+  ${disclaimer()}`;
+  const drawBody = () => { $('#bodywrap').innerHTML = bodySvg(D.side, D.dots); };
+  function refresh() {
+    drawBody();
+    $('#spotn').textContent = D.dots.length;
+    $('#worst').textContent = D.dots.length ? Math.max(...D.dots.map(d => d.level)) + '/10' : '–';
+    $('#spots').innerHTML = D.dots.length ? `<section class="card"><div class="eyebrow">Your spots</div>${D.dots.map((d, i) => `<button class="spot" data-i="${i}"><span class="lvl" style="background:${painColor(d.level)}">${i + 1}</span><span class="spot-b"><b>${esc(regionOf(d).label)}</b><span class="muted small">${d.level}/10 · ${esc(d.type)} · ${esc((PAIN_DURS.find(x => x[0] === d.dur) || [, ''])[1])}${d.note ? ' · “' + esc(d.note.slice(0, 60)) + (d.note.length > 60 ? '…' : '') + '”' : ''}</span></span><span class="muted">${d.side === 'front' ? 'Front' : 'Back'}</span></button>`).join('')}</section>` : '';
+    const keys = [...new Set(D.dots.map(d => regionOf(d).key))];
+    const nerve = D.dots.some(d => /Numb|Burning/.test(d.type)), chronic = D.dots.some(d => d.dur === 'months');
+    $('#advice').innerHTML = keys.length ? `<section class="card"><div class="card-h"><div class="eyebrow">What the research says</div><span class="muted small">for your spots</span></div>
+      ${keys.map(k => { const r = REGIONS[k]; return `<div class="advice"><div class="advice-h">${esc(r.front)}</div><ul class="tips">${r.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul><div class="check">${esc(r.check)}</div>${r.study ? `<div class="r-cite">${cite(r.study)}</div>` : ''}</div>`; }).join('')}
+      ${chronic ? `<div class="advice"><div class="advice-h">Pain lasting months</div><div class="small">Pain lasting 3+ months is classed as chronic. Exercise therapy has the strongest evidence, and better sleep and stress care lower pain sensitivity. ${cite('hayden2021')}</div></div>` : ''}
+      ${nerve ? `<div class="advice"><div class="advice-h">Burning, numbness or tingling</div><div class="small">These can mean an irritated nerve. It's worth getting checked, especially if it spreads or comes with weakness.</div></div>` : ''}
+    </section>` : '';
+  }
+  function editDot(i) {
+    const d = D.dots[i]; if (!d) return;
+    const r = regionOf(d);
+    sheet(`<div class="eyebrow">Spot ${i + 1} · ${d.side === 'front' ? 'front' : 'back'}</div><h3>${esc(r.label)}</h3>
+      <div class="lbl">How bad is it?</div><div class="scale" id="dlv">${Array.from({ length: 10 }, (_, k) => `<button class="n ${d.level === k + 1 ? 'on' : ''}" data-v="${k + 1}" style="--h:${goodHue(1 - k / 9)}">${k + 1}</button>`).join('')}</div>
+      <div class="lbl">What does it feel like?</div><div class="tagset" id="dty">${PAIN_TYPES.map(t => `<button class="${d.type === t ? 'on' : ''}" data-v="${t}">${t}</button>`).join('')}</div>
+      <div class="lbl">How long has it been going on?</div><div class="seg" id="ddu">${PAIN_DURS.map(([v, l]) => `<button class="${d.dur === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="lbl">Describe it <span class="opt">optional</span></div><textarea class="note" id="dnote" rows="2" maxlength="400" placeholder="e.g. worse in the morning, started after lifting…">${esc(d.note || '')}</textarea>
+      <div class="row gap"><button class="btn danger" id="ddel">Remove</button><button class="btn primary" id="dok">Done</button></div>`);
+    const pick = (id, key, num) => $('#' + id).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; buzz(6); d[key] = num ? +b.dataset.v : b.dataset.v; $$('#' + id + ' button').forEach(x => x.classList.toggle('on', x === b)); refresh(); });
+    pick('dlv', 'level', true); pick('dty', 'type'); pick('ddu', 'dur');
+    $('#dnote').oninput = e => { d.note = e.target.value; };
+    $('#ddel').onclick = () => { D.dots.splice(i, 1); closeSheet(); refresh(); buzz(10); };
+    $('#dok').onclick = () => { closeSheet(); refresh(); };
+  }
+  $('#side').onclick = e => { const b = e.target.closest('button'); if (!b) return; D.side = b.dataset.v; buzz(); $$('#side button').forEach(x => x.classList.toggle('on', x === b)); drawBody(); };
+  $('#bodywrap').addEventListener('click', e => {
+    const dot = e.target.closest('.pdot'); if (dot) { editDot(+dot.dataset.i); return; }
+    const part = e.target.closest('.bp'); if (!part) return;
+    const svg = $('#bodywrap svg'), pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+    D.dots.push({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, side: D.side, part: part.dataset.part, level: 5, type: 'Aching', dur: 'days', note: '' });
+    buzz(12); refresh(); editDot(D.dots.length - 1);
+  });
+  $('#spots').addEventListener('click', e => { const b = e.target.closest('.spot'); if (!b) return; const d = D.dots[+b.dataset.i]; if (d.side !== D.side) { D.side = d.side; $$('#side button').forEach(x => x.classList.toggle('on', x.dataset.v === d.side)); } editDot(+b.dataset.i); });
+  $('#savemap').onclick = () => {
+    buzz(20);
+    const dots = D.dots.map(d => ({ ...d, note: (d.note || '').trim() }));
+    if (editing) { editing.dots = dots; toast('Body map updated'); }
+    else { S.bodyMaps = S.bodyMaps || []; S.bodyMaps.push({ id: uid(), t: Date.now(), dots }); toast(dots.length ? 'Body map saved' : 'Saved: no pain today'); }
+    save(); bodyDraft = null;
+    location.hash = pendingScan ? '#/scan' : '#/body';
+    if (!pendingScan) route();
+  };
+  view().addEventListener('click', e => {
+    const d = e.target.closest('[data-delmap]'); if (!d) return;
+    confirmSheet('Delete this body map?', 'It will be removed from your history.', 'Delete', () => { S.bodyMaps = S.bodyMaps.filter(m => m.id !== d.dataset.delmap); save(); bodyDraft = null; toast('Body map deleted'); route(); });
+  });
+  refresh();
 }
 
 /* ---------- router ---------- */
@@ -636,7 +802,7 @@ function route() {
   const params = new URLSearchParams(qs || '');
   if (!S.profile) { renderOnboard(false); return; }
   document.body.classList.remove('no-tabs');
-  ({ pulse: renderPulse, scan: renderScan, result: renderResult, coach: renderCoach, trends: renderTrends, you: renderYou, profile: () => renderOnboard(true) }[name] || renderPulse)(params);
+  ({ pulse: renderPulse, scan: renderScan, result: renderResult, coach: renderCoach, body: renderBody, trends: renderTrends, you: renderYou, profile: () => renderOnboard(true) }[name] || renderPulse)(params);
   $('#view').scrollTop = name === 'coach' ? $('#view').scrollHeight : 0;
 }
 window.addEventListener('hashchange', route);
