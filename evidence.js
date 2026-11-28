@@ -42,20 +42,29 @@ LF.STUDIES = {
 /* Lifespan factors. `years` = the maximum swing (±) versus an average adult,
  * before scaling by how much life is still ahead. */
 LF.FACTORS = {
-  movement:   { name: 'Movement',        years: 3.0, study: 'wen2011' },
-  nutrition:  { name: 'Nutrition',       years: 3.0, study: 'fadnes2022' },
-  connection: { name: 'Connection',      years: 2.0, study: 'holt2010' },
-  sleep:      { name: 'Sleep',           years: 1.5, study: 'cappuccio2010' },
-  mood:       { name: 'Optimism',        years: 1.5, study: 'lee2019' },
-  strength:   { name: 'Strength',        years: 1.2, study: 'momma2022' },
-  purpose:    { name: 'Purpose',         years: 1.2, study: 'alimujiang2019' },
-  calm:       { name: 'Stress control',  years: 1.0, study: 'russ2012' },
-  hydration:  { name: 'Hydration',       years: 0.5, study: 'dmitrieva2023' },
-  focus:      { name: 'Focus',           years: 0 },
-  energy:     { name: 'Energy',          years: 0 },
-  comfort:    { name: 'Pain-free',       years: 0 },
-  smoking:    { name: 'Smoke-free',      years: 10, study: 'doll2004' },
-  alcohol:    { name: 'Alcohol',         years: 4.4, study: 'wood2018' }
+  movement:   { name: 'Movement',       hr: .61, study: 'arem2015' },
+  fitness:    { name: 'Fitness',        hr: .80, study: 'kodama2009' },
+  nutrition:  { name: 'Nutrition',      hr: .78, study: 'schwingshackl2018' },
+  connection: { name: 'Connection',     hr: .775, study: 'holt2015' },
+  calm:       { name: 'Stress & anxiety', hr: .77, study: 'russ2012' },
+  strength:   { name: 'Strength',       hr: .83, study: 'momma2022' },
+  purpose:    { name: 'Purpose',        hr: .83, study: 'cohen2016' },
+  sitting:    { name: 'Sitting less',   hr: .84, study: 'patel2018' },
+  mood:       { name: 'Optimism',       hr: .86, study: 'rozanski2019' },
+  sleep:      { name: 'Sleep',          hr: .893, study: 'cappuccio2010' },
+  hydration:  { name: 'Hydration',      hr: .91, study: 'dmitrieva2023' },
+  focus:      { name: 'Focus' }, energy: { name: 'Energy' }, comfort: { name: 'Pain-free' },
+  nature:     { name: 'Outdoors' }, screens: { name: 'Screen time' }, gut: { name: 'Digestion' },
+  smoking:    { name: 'Smoke-free', study: 'jha2013' },
+  alcohol:    { name: 'Alcohol',    study: 'wood2018' }
+};
+/* Hazard ratios for the lifestyle picks, and the average US adult's blended risk (already inside the life table). */
+LF.PICK_HR = { smoking: { none: 1, some: 1.6, daily: 2.8, avg: 1.2 }, alcohol: { 0: 1, 1: 1, 2: 1, 3: 1.05, 4: 1.2, avg: 1.03 } };
+/* US Social Security Administration period life table (2019, pre-pandemic): remaining life expectancy by age. */
+LF.LIFE_TABLE = {
+  ages:   [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110],
+  male:   [76.2, 66.8, 57.1, 47.9, 38.8, 30.0, 21.9, 14.7, 8.7, 4.4, 2.2, 1.2],
+  female: [81.1, 71.6, 61.7, 52.0, 42.4, 33.2, 24.6, 16.7, 9.9, 4.9, 2.4, 1.3]
 };
 
 /* Each question: 1–10. `invert` = a higher answer is worse. */
@@ -86,6 +95,21 @@ LF.QUESTIONS = [
       ok: ['Tie today to something bigger: one task that moves a long-term goal forward.', 'alimujiang2019'],
       good: ['A strong sense of purpose is linked to markedly lower all-cause mortality.', 'alimujiang2019'] } },
 
+  { id: 'anxiety', group: 'mind', factor: 'calm', invert: true, label: 'Anxiety', ask: 'Worry or anxiety today', lo: 'None', hi: 'Intense',
+    insight: {
+      bad: ['High anxiety. Try 5 minutes of slow breathing (4 s in, 6 s out). Mindfulness programs measurably reduce anxiety.', 'goyal2014'],
+      ok: ['Some anxiety is normal. Regular exercise is one of the best-proven ways to reduce it.', 'singh2023'],
+      good: ['Low anxiety protects your sleep, heart and immune system.', 'russ2012'] } },
+  { id: 'outdoors', group: 'mind', factor: 'nature', label: 'Outdoors', ask: 'Time outside in daylight (1 = none, 10 = 2 h+)', lo: 'None', hi: '2 h+',
+    insight: {
+      bad: ['Barely outside today. 120 min a week in nature is linked to better health, and morning daylight anchors your sleep clock.', 'white2019'],
+      ok: ['Aim for 20 min outside a day. That adds up to the 120-minute weekly sweet spot.', 'white2019'],
+      good: ['Great. Regular time outdoors is linked to better mood and health.', 'white2019'] } },
+  { id: 'screens', group: 'mind', factor: 'screens', invert: true, label: 'Screen time', ask: 'Leisure screen time (1 = under 1 h, 10 = 8 h+)', lo: 'Little', hi: '8 h+',
+    insight: {
+      bad: ['Heavy screen time crowds out sleep and movement. Set a screens-off time 1 hour before bed.', 'hale2015'],
+      ok: ['Moderate. Keep screens out of the bedroom to protect your sleep.', 'hale2015'],
+      good: ['Low screen time leaves more room for sleep, movement and people.', null] } },
   { id: 'sleep', group: 'body', factor: 'sleep', label: 'Sleep', ask: 'Last night (1 = under 5 h or broken, 10 = 8 h, deep)', lo: 'Wrecked', hi: 'Deep',
     insight: {
       bad: ['Under about 6 hours, you are 4.2× more likely to catch a cold after exposure. Tonight: screens off, and lights out 30 min earlier.', 'prather2015'],
@@ -101,6 +125,16 @@ LF.QUESTIONS = [
       bad: ['Even 15 min a day of moderate movement is linked to 14% lower mortality and about 3 extra years of life.', 'wen2011'],
       ok: ['Push toward 60–75 min a day of moderate activity. That is enough to cancel out the risk of sitting.', 'ekelund2016'],
       good: ['This is one of the highest-return habits there is: low fitness is as deadly as smoking.', 'mandsager2018'] } },
+  { id: 'fitness', group: 'body', factor: 'fitness', label: 'Stamina', ask: 'How easy are 2 flights of stairs? (1 = very hard, 10 = easy)', lo: 'Very hard', hi: 'Easy',
+    insight: {
+      bad: ['Low fitness is one of the strongest predictors of early death, but it improves within weeks. Start with brisk walks and taking the stairs.', 'mandsager2018'],
+      ok: ['Each step up in fitness lowers mortality about 13%. Add 1–2 harder cardio sessions a week.', 'kodama2009'],
+      good: ['High fitness is linked to the lowest mortality of any group studied.', 'mandsager2018'] } },
+  { id: 'sitting', group: 'body', factor: 'sitting', invert: true, label: 'Sitting', ask: 'Time sitting today (1 = under 4 h, 10 = 10 h+)', lo: '< 4 h', hi: '10 h+',
+    insight: {
+      bad: ['Long sitting raises mortality risk, but 60–75 min a day of moderate activity cancels it out. Stand and move every hour.', 'ekelund2016'],
+      ok: ['Break up sitting every 30–60 minutes with 2–3 minutes of movement.', 'patel2018'],
+      good: ['Low sitting time. Good for your circulation and metabolism.', 'patel2018'] } },
   { id: 'strength', group: 'body', factor: 'strength', label: 'Strength', ask: 'Strength training this week (1 = none, 10 = 3+ sessions)', lo: 'None', hi: '3+',
     insight: {
       bad: ['No strength work yet. 30–60 min a week of resistance training is linked to 10–20% lower mortality.', 'momma2022'],
@@ -111,6 +145,16 @@ LF.QUESTIONS = [
       bad: ['Ultra-processed food is linked to about 50% higher cardiovascular death risk. Swap your next snack for fruit, nuts or yogurt.', 'lane2024'],
       ok: ['In diet modelling, adding legumes, whole grains and nuts gave the biggest life-expectancy gains.', 'fadnes2022'],
       good: ['In a large trial, Mediterranean-style eating cut major cardiovascular events by about 30%.', 'estruch2018'] } },
+  { id: 'produce', group: 'body', factor: 'nutrition', label: 'Fruit & veg', ask: 'Servings today (1 = none, 10 = 5+)', lo: 'None', hi: '5+',
+    insight: {
+      bad: ['Little fruit or veg today. About 5 servings a day is linked to 13% lower mortality.', 'wang2021'],
+      ok: ['Add one more serving. 2 fruit plus 3 veg is the sweet spot.', 'wang2021'],
+      good: ['Five a day reached. That is linked to lower heart disease, cancer and respiratory death.', 'wang2021'] } },
+  { id: 'digestion', group: 'body', factor: 'gut', label: 'Digestion', ask: 'How your gut feels (1 = upset, 10 = smooth)', lo: 'Upset', hi: 'Smooth',
+    insight: {
+      bad: ['Upset gut today. Note what you ate, eat more slowly, and tick any symptoms below for specific tips.', null],
+      ok: ['Fiber (25–30 g a day), water and daily movement keep digestion regular.', 'chey2021'],
+      good: ['Smooth digestion. Fiber-rich food keeps it that way.', null] } },
   { id: 'hydration', group: 'body', factor: 'hydration', label: 'Hydration', ask: 'Water today (1 = barely, 10 = 2 L+)', lo: 'Dry', hi: '2 L+',
     insight: {
       bad: ['Chronically low fluid intake is linked to faster biological aging. Drink a full glass of water now.', 'dmitrieva2023'],
@@ -148,21 +192,43 @@ LF.RISKS = [
 
 /* Concrete actions per factor. */
 LF.ACTIONS = {
-  movement:   { do: 'Do a 20-min brisk walk or ride: breathing harder, but still able to talk.', stop: 'Sitting for more than an hour without moving.', study: 'wen2011' },
+  movement:   { do: 'Do a 20-min brisk walk or ride: breathing harder, but still able to talk.', stop: 'Driving or taking the elevator for short trips you could walk.', study: 'arem2015' },
+  fitness:    { do: 'Take the stairs today, and do one 10-minute session that gets you out of breath.', stop: 'Avoiding anything that makes you breathe hard.', study: 'kodama2009' },
+  sitting:    { do: 'Set an hourly reminder: stand up and walk for 2–3 minutes.', stop: 'Sitting for hours without a break.', study: 'patel2018' },
+  nature:     { do: 'Get 20 minutes outside in daylight, ideally in the morning.', stop: 'Staying indoors all day.', study: 'white2019' },
+  screens:    { do: 'Set a screens-off time 1 hour before bed.', stop: 'Scrolling in bed.', study: 'hale2015' },
   strength:   { do: '2 rounds of 10 squats, 10 push-ups and a 30-sec plank. About 8 minutes.', stop: 'Skipping strength work entirely.', study: 'momma2022' },
-  nutrition:  { do: 'Add a portion of legumes or a handful of nuts today.', stop: 'Ultra-processed snacks and sugary drinks.', study: 'fadnes2022' },
+  nutrition:  { do: 'Add a portion of legumes or a handful of nuts, plus one extra serving of fruit or veg.', stop: 'Ultra-processed snacks and sugary drinks.', study: 'schwingshackl2018' },
   sleep:      { do: 'Lights out 30 min earlier, and wake at the same time every day.', stop: 'Screens in bed, and caffeine after 2 pm.', study: 'cappuccio2010' },
   hydration:  { do: 'Drink 2 full glasses of water before noon.', stop: 'Replacing water with sugary or energy drinks.', study: 'dmitrieva2023' },
-  connection: { do: 'Call or meet one person you care about today.', stop: 'Cancelling plans and withdrawing.', study: 'holt2010' },
+  connection: { do: 'Call or meet one person you care about today.', stop: 'Cancelling plans and withdrawing.', study: 'holt2015' },
   calm:       { do: '5 minutes of slow breathing: 4 seconds in, 6 seconds out.', stop: 'Doom-scrolling news before bed.', study: 'goyal2014' },
-  mood:       { do: '10 minutes outside in daylight, moving.', stop: 'Ruminating alone. Get up and change your surroundings.', study: 'noetel2024' },
-  purpose:    { do: 'Finish one task today that genuinely matters to you.', stop: 'Spending the whole day reacting to other people.', study: 'alimujiang2019' },
-  smoking:    { do: 'Set a quit date this week and use nicotine replacement or a stop-smoking service.', stop: 'Smoking and vaping, the largest avoidable loss of life-years.', study: 'doll2004' },
+  mood:       { do: 'Write down 3 things that went well today, and why.', stop: 'Ruminating alone. Get up and change your surroundings.', study: 'rozanski2019' },
+  purpose:    { do: 'Finish one task today that genuinely matters to you.', stop: 'Spending the whole day reacting to other people.', study: 'cohen2016' },
+  smoking:    { do: 'Set a quit date this week and use nicotine replacement or a stop-smoking service.', stop: 'Smoking and vaping, the largest avoidable loss of life-years.', study: 'jha2013' },
   alcohol:    { do: 'Make 3 or more days a week alcohol-free.', stop: 'Drinking more than about 7 drinks a week.', study: 'wood2018' }
 };
 
 /* Extra studies used by the body map. */
 Object.assign(LF.STUDIES, {
+  ssa2019: { cite: 'US Social Security Administration, Period Life Table 2019', finding: 'Official US life expectancy by exact age and sex. Life Force uses it as your average baseline: years remaining for someone your age and sex.' },
+  arem2015: { cite: 'Arem et al., JAMA Internal Medicine 2015', finding: 'In 661,000 adults, 1–2× the recommended activity was linked to 31% lower mortality and 3–5× to 39% lower, compared with no leisure activity.' },
+  kodama2009: { cite: 'Kodama et al., JAMA 2009', finding: 'Each 1-MET increase in cardiorespiratory fitness was linked to 13% lower all-cause mortality.' },
+  schwingshackl2018: { cite: 'Schwingshackl et al., J Acad Nutr Diet 2018', finding: 'Diets scoring highest on quality indices (HEI, AHEI, DASH) were linked to 22% lower all-cause mortality than the lowest-scoring diets.' },
+  holt2015: { cite: 'Holt-Lunstad et al., Perspect Psychol Sci 2015', finding: 'Social isolation was linked to 29% higher mortality, loneliness to 26% and living alone to 32%.' },
+  rozanski2019: { cite: 'Rozanski et al., JAMA Network Open 2019', finding: 'Optimism was linked to 35% fewer cardiovascular events and 14% lower all-cause mortality.' },
+  cohen2016: { cite: 'Cohen et al., Psychosomatic Medicine 2016', finding: 'A higher sense of purpose in life was linked to 17% lower all-cause mortality.' },
+  patel2018: { cite: 'Patel et al., American Journal of Epidemiology 2018', finding: 'Sitting 6+ hours a day of leisure time, versus under 3 hours, was linked to 19% higher mortality.' },
+  jha2013: { cite: 'Jha et al., NEJM 2013', finding: 'Smokers lost at least 10 years of life expectancy. Quitting before 40 avoided about 90% of the excess risk.' },
+  singh2023: { cite: 'Singh et al., Br J Sports Med 2023', finding: 'An umbrella review of 97 reviews found physical activity highly effective at reducing depression, anxiety and distress.' },
+  hale2015: { cite: 'Hale & Guan, Sleep Medicine Reviews 2015', finding: 'Screen time was linked to later bedtimes and shorter sleep in about 90% of the studies reviewed.' },
+  halmos2014: { cite: 'Halmos et al., Gastroenterology 2014', finding: 'A low-FODMAP diet reduced IBS symptoms, including bloating and gas, compared with a typical diet.' },
+  kaltenbach2006: { cite: 'Kaltenbach et al., Archives of Internal Medicine 2006', finding: 'For reflux, raising the head of the bed and losing excess weight improved symptoms. Late meals worsened night reflux.' },
+  chey2021: { cite: 'Chey et al., American Journal of Gastroenterology 2021', finding: 'Two green kiwifruit a day, prunes and psyllium all increased bowel movements in constipation. Kiwi had the fewest side effects.' },
+  ernst2000: { cite: 'Ernst & Pittler, British Journal of Anaesthesia 2000', finding: 'A systematic review found ginger more effective than placebo for nausea and vomiting.' },
+  hermelingmeier2012: { cite: 'Hermelingmeier et al., Am J Rhinol Allergy 2012', finding: 'Saline nasal irrigation improved allergic rhinitis symptoms in adults and children.' },
+  abuelgasim2021: { cite: 'Abuelgasim et al., BMJ Evidence-Based Medicine 2021', finding: 'Honey improved cough frequency and severity in upper respiratory infections better than usual care.' },
+  hallegraeff2012: { cite: 'Hallegraeff et al., Journal of Physiotherapy 2012', finding: 'Stretching the calves and hamstrings before bed reduced the frequency and severity of night leg cramps.' },
   qaseem2017: { cite: 'Qaseem et al. (ACP guideline), Annals of Internal Medicine 2017', finding: 'For low back pain, heat, massage, acupuncture and spinal manipulation are first-line options. For chronic pain, exercise, rehabilitation, mindfulness, yoga and tai chi are recommended before medication.' },
   hayden2021: { cite: 'Hayden et al., Cochrane Review 2021', finding: 'Exercise therapy reduced pain in chronic low back pain compared with no treatment or usual care.' },
   fransen2015: { cite: 'Fransen et al., Cochrane Review 2015', finding: 'Land-based exercise reduced knee osteoarthritis pain and improved physical function.' },
@@ -238,3 +304,52 @@ LF.STOPS = {
   energy: 'Relying on late-day caffeine to push through tiredness.',
   comfort: 'Pushing through sharp pain, or staying in bed all day. Both slow recovery.'
 };
+
+/* Symptom checklist: grouped by body system, each with a research-based tip. */
+LF.SYM_GROUPS = [['gut', 'Digestive'], ['immune', 'Immune & breathing'], ['skin', 'Allergy & skin'], ['msk', 'Muscles & joints'], ['neuro', 'Head & general'], ['heart', 'Heart & other']];
+LF.SYMPTOMS = [
+  { id: 'bloating', g: 'gut', label: 'Bloating', tip: 'Eat more slowly and cut fizzy drinks. If it happens regularly, a 2–6 week low-FODMAP trial helps many people.', st: 'halmos2014', stop: 'Fizzy drinks and eating in a rush.' },
+  { id: 'burping', g: 'gut', label: 'Constant burping', tip: 'Frequent burping is usually swallowed air. Eat slowly with your mouth closed, and skip gum, straws and fizzy drinks.', st: null, stop: 'Chewing gum, using straws and gulping food.' },
+  { id: 'heartburn', g: 'gut', label: 'Heartburn / reflux', tip: 'Finish eating 3 hours before bed and raise the head of your bed. Both reduce night reflux.', st: 'kaltenbach2006', stop: 'Eating big meals within 3 hours of bedtime.' },
+  { id: 'constipation', g: 'gut', label: 'Constipation', tip: 'Two kiwifruit a day, prunes or psyllium all improved constipation in a trial. Add water and daily walks.', st: 'chey2021', stop: 'Ignoring the urge to go, and low-fiber days.' },
+  { id: 'diarrhea', g: 'gut', label: 'Diarrhea', tip: 'Replace fluids and salts (oral rehydration drinks or broth). Get checked if it lasts over 2 days, or comes with fever or blood.', st: null },
+  { id: 'gas', g: 'gut', label: 'Gas', tip: 'Common triggers are beans, onions, sugar-free sweeteners (sorbitol) and dairy if you are lactose intolerant. Note what you ate.', st: 'halmos2014' },
+  { id: 'nausea', g: 'gut', label: 'Nausea', tip: 'Ginger (about 1 g a day: tea or capsules) reduced nausea in trials. Eat small, bland meals.', st: 'ernst2000' },
+  { id: 'stomachache', g: 'gut', label: 'Stomach pain', tip: 'Mark it on the body map so I can track it. Get checked if it is severe, persistent or comes with fever.', st: null },
+  { id: 'sneezing', g: 'immune', label: 'Sneezing', tip: 'Frequent sneezing with itchy eyes suggests allergies. Saline nasal rinses reduce symptoms. Keep windows shut on high-pollen days.', st: 'hermelingmeier2012' },
+  { id: 'nose', g: 'immune', label: 'Runny / stuffy nose', tip: 'Saline nasal rinses clear congestion and improve allergy symptoms.', st: 'hermelingmeier2012' },
+  { id: 'throat', g: 'immune', label: 'Sore throat', tip: 'Warm drinks with honey and salt-water gargles. Most sore throats clear within a week.', st: 'abuelgasim2021' },
+  { id: 'cough', g: 'immune', label: 'Cough', tip: 'Honey eased cough frequency and severity better than usual care in a review of trials.', st: 'abuelgasim2021' },
+  { id: 'fever', g: 'immune', label: 'Fever / chills', tip: 'Rest and fluids. Get checked if it is over 39.4°C / 103°F or lasts more than 3 days.', st: null },
+  { id: 'sick', g: 'immune', label: 'Getting sick often', tip: 'Sleeping 7+ hours and keeping stress down both cut infection risk.', st: 'prather2015', stop: 'Short nights when you feel run down.' },
+  { id: 'breath', g: 'immune', label: 'Short of breath', tip: 'If it is new or getting worse, get it checked by a doctor.', st: null },
+  { id: 'eyes', g: 'skin', label: 'Itchy / watery eyes', tip: 'Cool compresses help, and an over-the-counter antihistamine may too. Ask a pharmacist.', st: null },
+  { id: 'rash', g: 'skin', label: 'Rash / hives', tip: 'Note any new foods, soaps or medicines. Get checked if it spreads or blisters.', st: null },
+  { id: 'itchy', g: 'skin', label: 'Dry / itchy skin', tip: 'Moisturize right after showering, and keep showers short and lukewarm.', st: null, stop: 'Long, hot showers.' },
+  { id: 'joints', g: 'msk', label: 'Joint pain', tip: 'Exercise therapy reduces arthritis pain. Mark the exact spot on the body map.', st: 'fransen2015' },
+  { id: 'stiff', g: 'msk', label: 'Muscle stiffness', tip: 'Gentle mobility and a short walk loosen stiff muscles better than staying still.', st: null },
+  { id: 'cramps', g: 'msk', label: 'Muscle cramps', tip: 'Stretching your calves and hamstrings before bed reduced night cramps in a trial. Stay hydrated.', st: 'hallegraeff2012' },
+  { id: 'swelling', g: 'msk', label: 'Swelling', tip: 'Raise the swollen area. Get checked if one leg is swollen, warm and red.', st: null },
+  { id: 'headache', g: 'neuro', label: 'Headache', tip: 'Drink 2 glasses of water and check sleep, screens and skipped meals.', st: 'spigt2012', stop: 'Skipping meals and water on busy days.' },
+  { id: 'dizzy', g: 'neuro', label: 'Dizziness', tip: 'Stand up slowly and drink water. Get checked if it happens often.', st: null },
+  { id: 'fatigue', g: 'neuro', label: 'Constant tiredness', tip: 'If it lasts weeks despite good sleep, ask a doctor about blood tests (iron, thyroid, B12, vitamin D).', st: null },
+  { id: 'fog', g: 'neuro', label: 'Brain fog', tip: 'Brain fog usually follows short sleep. Protect 7–9 hours and get daylight in the morning.', st: 'cappuccio2010' },
+  { id: 'tingling', g: 'neuro', label: 'Tingling / numbness', tip: 'This can mean an irritated nerve. Get it checked if it spreads or comes with weakness.', st: null },
+  { id: 'appetite', g: 'neuro', label: 'Poor appetite', tip: 'Try small, frequent meals. Get checked if it lasts with weight loss.', st: null },
+  { id: 'sweats', g: 'neuro', label: 'Night sweats', tip: 'Keep your room cool. Get checked if it persists or comes with weight loss.', st: null },
+  { id: 'snoring', g: 'neuro', label: 'Loud snoring', tip: 'Loud snoring with daytime tiredness can be sleep apnea. It is worth a sleep check.', st: null },
+  { id: 'palpitations', g: 'heart', label: 'Racing heartbeat', tip: 'Cut back on caffeine and alcohol and protect your sleep. Get checked if it is frequent or comes with dizziness.', st: null, stop: 'Energy drinks and lots of coffee.' },
+  { id: 'urination', g: 'heart', label: 'Peeing a lot', tip: 'Watch caffeine and evening fluids. Get checked if it comes with strong thirst or weight loss (blood sugar).', st: null }
+];
+LF.SEVERITY = ['', 'Mild', 'Moderate', 'Severe'];
+
+/* Body systems shown as pictures. f = factor weights, sym = symptom groups that count against it. */
+LF.SYSTEMS = [
+  { id: 'brain',  name: 'Brain & mood',     f: { mood: 1, calm: 1.2, focus: .8, purpose: .6, nature: .4, screens: .4 }, sym: ['neuro'], states: ['On fire', 'Frazzled', 'Steady', 'Clear & calm'] },
+  { id: 'heart',  name: 'Heart',            f: { movement: 1, fitness: 1, nutrition: .8, sitting: .6, calm: .4, smoking: 1.2, alcohol: .5 }, sym: ['heart'], states: ['Under strain', 'Working hard', 'Steady', 'Strong'] },
+  { id: 'energy', name: 'Energy',           f: { sleep: 1.2, energy: 1, hydration: .6 }, sym: [], states: ['Drained', 'Running low', 'Steady', 'Charged'] },
+  { id: 'gut',    name: 'Gut',              f: { gut: 1.4, nutrition: .6, hydration: .4 }, sym: ['gut'], states: ['Upset', 'Unsettled', 'Steady', 'Happy'] },
+  { id: 'immune', name: 'Immune system',    f: { sleep: 1, calm: .7, nutrition: .6, movement: .5 }, sym: ['immune', 'skin'], states: ['Weakened', 'Under pressure', 'Steady', 'Strong'] },
+  { id: 'joints', name: 'Muscles & joints', f: { strength: 1, comfort: 1.2, movement: .6 }, sym: ['msk'], map: true, states: ['Aching', 'Stiff', 'Steady', 'Strong'] },
+  { id: 'social', name: 'Connection',       f: { connection: 1 }, sym: [], states: ['Isolated', 'A bit distant', 'Steady', 'Connected'] }
+];
