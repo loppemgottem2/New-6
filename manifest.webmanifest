@@ -1,0 +1,12 @@
+{
+  "name": "Life Force",
+  "short_name": "Life Force",
+  "description": "Evidence-based personal health coach that estimates how your habits change your lifespan.",
+  "start_url": "./#/pulse",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#06070a",
+  "theme_color": "#06070a",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
