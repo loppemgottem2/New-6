@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const { STUDIES, QUESTIONS, PICKS, FACTORS, RISKS, ACTIONS, REGIONS, PAIN_TYPES, PAIN_DURS, STOPS } = window.LF;
+const { STUDIES, QUESTIONS, PICKS, FACTORS, RISKS, ACTIONS, REGIONS, PAIN_TYPES, PAIN_DURS, STOPS, SYMPTOMS, SYM_GROUPS, SEVERITY, SYSTEMS, LIFE_TABLE, PICK_HR } = window.LF;
 
 /* ---------- utils ---------- */
 const KEY = 'lifeforce.v1';
@@ -19,7 +19,7 @@ const cite = id => id && STUDIES[id] ? `<button class="cite" data-study="${id}">
 const goodHue = g => Math.round(g * 145); // 0 red → 145 green
 
 /* ---------- storage ---------- */
-const blank = () => ({ v: 1, profile: null, checkins: [], chat: [], bodyMaps: [], settings: { goalPct: 5 } });
+const blank = () => ({ v: 1, profile: null, checkins: [], chat: [], bodyMaps: [], checks: {}, settings: { goalPct: 5 } });
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
@@ -32,16 +32,22 @@ let S = load();
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save on this device'); } }
 const sorted = () => [...S.checkins].sort((a, b) => a.t - b.t);
 
-/* ---------- model ---------- */
+/* ---------- model ----------
+ * Baseline: US SSA 2019 period life table (remaining years for your exact age & sex).
+ * Each habit has a hazard ratio (HR) from the cited study. A hazard ratio acts like
+ * being biologically older/younger by −ln(HR)/b years (Gompertz mortality, b ≈ 0.085/yr),
+ * so the years it adds = e(age − shift) − e(age), read straight off the life table.
+ * Overlapping habits are discounted by 20% so they aren't double counted.
+ */
 const SMOKE_X = { none: 1, some: .6, daily: 0 };
 const ALC_X = [1, 1, .9, .6, .1];
 const REF = { smoking: .85, alcohol: .8 };
-const HABITS = ['movement', 'strength', 'nutrition', 'sleep', 'hydration', 'connection', 'smoking', 'alcohol'];
-const MIND = ['mood', 'calm', 'focus', 'connection', 'purpose'];
-const BODY = ['sleep', 'energy', 'movement', 'strength', 'nutrition', 'hydration', 'comfort'];
+const HABITS = ['movement', 'fitness', 'strength', 'nutrition', 'sleep', 'hydration', 'connection', 'sitting', 'smoking', 'alcohol'];
+const B_G = 0.085, OVERLAP = 0.8, WINDOW = 14;
+const LIFE_FACTORS = Object.keys(FACTORS).filter(f => FACTORS[f].hr);
+const isPick = f => f === 'smoking' || f === 'alcohol';
 
 function normQ(q, v) { const n = (v - 1) / 9; return q.invert ? 1 - n : n; }
-
 function factorX(entries) {
   const acc = {}, cnt = {};
   const add = (f, v) => { acc[f] = (acc[f] || 0) + v; cnt[f] = (cnt[f] || 0) + 1; };
@@ -54,70 +60,136 @@ function factorX(entries) {
   for (const f in acc) x[f] = acc[f] / cnt[f];
   return x;
 }
-
 function ageOf(p, t = Date.now()) {
   if (p && p.age) return p.age + Math.max(0, (t - (p.ageAt || t)) / YEAR);
   if (p && p.dob) return Math.max(0, (t - new Date(p.dob + 'T00:00:00').getTime()) / YEAR);
   return 35;
 }
-function baselineLE(p) {
-  const base = p && p.sex === 'female' ? 82.5 : p && p.sex === 'male' ? 78.0 : 80.3;
-  const a = ageOf(p);
-  return Math.max(base + 0.009 * Math.max(0, a - 45) ** 2, a + 2.5); // rough conditional life expectancy
+function remainingLE(age, sex) {
+  const T = LIFE_TABLE, col = sex === 'male' ? T.male : sex === 'female' ? T.female : T.male.map((m, i) => (m + T.female[i]) / 2);
+  const a = clamp(age, 0, 110), A = T.ages;
+  let i = 0; while (i < A.length - 2 && a > A[i + 1]) i++;
+  return col[i] + (col[i + 1] - col[i]) * (a - A[i]) / (A[i + 1] - A[i]);
 }
+function baselineLE(p) { const a = ageOf(p); return a + remainingLE(a, p && p.sex); }
+const yearsForShift = (p, sh) => { const a = ageOf(p); return remainingLE(a - sh, p && p.sex) - remainingLE(a, p && p.sex); };
 function bmiOf(p) { if (!p || !p.height || !p.weight) return null; const m = p.height / 100; return p.weight / (m * m); }
-function bmiYears(b) { if (b == null) return 0; if (b < 18.5) return -1.5; if (b < 25) return .5; if (b < 30) return -.5; if (b < 35) return -2.5; if (b < 40) return -4.5; return -8; }
-function ageScale(p) { const r = Math.max(3, baselineLE(p) - ageOf(p)); return clamp(r / 32, .25, 1.25); }
-
-function factorYears(x, p) {
-  const sc = ageScale(p), out = {};
-  for (const [f, d] of Object.entries(FACTORS)) {
-    if (x[f] == null || !d.years || f === 'smoking' || f === 'alcohol') continue;
-    out[f] = (x[f] - .5) * 2 * d.years * sc;
-  }
-  if (x.smoking != null) out.smoking = -(1 - x.smoking) * FACTORS.smoking.years * sc;
-  if (x.alcohol != null) out.alcohol = -(1 - x.alcohol) * FACTORS.alcohol.years * sc;
-  const b = bmiYears(bmiOf(p)); if (b) out.bmi = b * sc;
-  return out;
+function bmiHR(b) { return b < 18.5 ? 1.3 : b < 25 ? 1 : b < 30 ? 1.1 : b < 35 ? 1.45 : b < 40 ? 1.7 : 2.5; }
+function factorShift(f, v) { const d = FACTORS[f]; return d && d.hr && v != null ? -Math.log(d.hr) / B_G * (v - .5) * OVERLAP : 0; }
+function pickShift(id, val, adh = 0) {
+  if (val == null) return 0;
+  const H = PICK_HR[id];
+  return -(Math.log(H[val] ?? 1) * (1 - adh) - Math.log(H.avg)) / B_G;
 }
-function potential(f, x, p) {
-  const sc = ageScale(p), v = x[f];
-  if (v == null) return 0;
-  if (f === 'smoking' || f === 'alcohol') return (1 - v) * FACTORS[f].years * sc;
-  if (FACTORS[f] && FACTORS[f].years) return (1 - v) * 2 * FACTORS[f].years * sc;
-  return 0;
-}
+function bmiShift(p) { const b = bmiOf(p); return b == null ? 0 : -(Math.log(bmiHR(b)) - Math.log(1.15)) / B_G; }
+const bestPick = (id, v) => id === 'smoking' ? 'none' : Math.min(v, 2);
 function riskRel(x, parts) {
   let rr = 1, ref = 1;
-  for (const [f, w] of Object.entries(parts)) {
-    const r = REF[f] ?? .5;
-    rr *= 1 - w * (x[f] ?? r);
-    ref *= 1 - w * r;
-  }
-  return rr / ref - 1; // negative = lower risk than an average adult
+  for (const [f, w] of Object.entries(parts)) { const r = REF[f] ?? .5; rr *= 1 - w * (x[f] ?? r); ref *= 1 - w * r; }
+  return rr / ref - 1;
 }
-function wmean(x, w) { let s = 0, t = 0; for (const [f, k] of Object.entries(w)) if (x[f] != null) { s += x[f] * k; t += k; } return t ? s / t : .5; }
+function analyze(entries, opt = {}) {
+  const p = opt.p || S.profile, adh = opt.adh || {};
+  const x0 = factorX(entries), lastE = entries[entries.length - 1] || {};
+  const pk = { smoking: lastE.smoking, alcohol: lastE.alcohol };
+  const x = { ...x0 };
+  for (const f in x) if (!isPick(f) && adh[f]) x[f] = x0[f] + (1 - x0[f]) * adh[f];
+  if (opt.ideal) for (const f of Object.keys(ACTIONS)) if (!isPick(f) && x[f] != null) x[f] = 1;
+  const sh = {};
+  for (const f of LIFE_FACTORS) if (x[f] != null) sh[f] = factorShift(f, x[f]);
+  for (const id of ['smoking', 'alcohol']) if (pk[id] != null) sh[id] = opt.ideal ? pickShift(id, bestPick(id, pk[id])) : pickShift(id, pk[id], adh[id] || 0);
+  const bs = bmiShift(p); if (bs) sh.bmi = bs;
+  const yrs = {}; for (const f in sh) yrs[f] = yearsForShift(p, sh[f]);
+  const total = yearsForShift(p, clamp(Object.values(sh).reduce((t, v) => t + v, 0), -25, 20));
+  const age = ageOf(p), base = baselineLE(p), lifespan = base + total;
+  const xr = { ...x }; if (pk.smoking) xr.smoking = SMOKE_X[pk.smoking]; if (pk.alcohol != null) xr.alcohol = ALC_X[pk.alcohol];
+  const habit = avg(HABITS.map(f => xr[f]));
+  const risks = RISKS.map(r => ({ ...r, rel: riskRel(xr, r.parts) }));
+  const Y = (f, v, a2) => isPick(f) ? yearsForShift(p, pickShift(f, v, a2)) : yearsForShift(p, factorShift(f, v));
+  const protocol = Object.keys(ACTIONS).filter(f => isPick(f) ? pk[f] != null : x0[f] != null).map(f => {
+    const cur = adh[f] || 0, nxt = Math.min(1, cur + 1 / WINDOW);
+    if (isPick(f)) {
+      const v = pk[f];
+      return { f, life: true, x: xr[f], gain: Y(f, bestPick(f, v), 0) - Y(f, v, cur), todayGain: Y(f, v, nxt) - Y(f, v, cur) };
+    }
+    if (!FACTORS[f].hr) return { f, life: false, x: x[f], gain: 0, todayGain: 0 };
+    const xn = x0[f] + (1 - x0[f]) * nxt;
+    return { f, life: true, x: x[f], gain: Y(f, 1) - Y(f, x[f]), todayGain: Y(f, xn) - Y(f, x[f]) };
+  }).filter(c => c.life ? c.gain > .005 : c.x < .6).sort((a, b) => (b.life - a.life) || (b.gain - a.gain));
+  return { x, x0, xr, pk, yrs, total, age, base, lifespan, habit, risks, protocol, n: entries.length };
+}
 
-function analyze(entries, p = S.profile) {
-  const x = factorX(entries);
-  const yrs = factorYears(x, p);
-  const total = clamp(Object.values(yrs).reduce((s, v) => s + v, 0), -18, 15);
-  const age = ageOf(p), base = baselineLE(p);
-  const lifespan = Math.max(age + 1, base + total);
-  const mind = avg(MIND.map(f => x[f])), body = avg(BODY.map(f => x[f])), habit = avg(HABITS.map(f => x[f]));
-  const score = Math.round(100 * (0.5 * (habit ?? .5) + 0.25 * (mind ?? .5) + 0.25 * (body ?? .5)));
-  const smokeK = x.smoking == null ? 1 : .8 + .2 * x.smoking, alcK = x.alcohol == null ? 1 : .88 + .12 * x.alcohol;
-  const immune = Math.round(100 * clamp(wmean(x, { sleep: .3, calm: .2, nutrition: .2, movement: .15, connection: .1, hydration: .05 }) * smokeK * alcK));
-  const injury = Math.round(100 * clamp(wmean(x, { strength: .3, movement: .2, sleep: .2, nutrition: .15, comfort: .15 })));
-  const risks = RISKS.map(r => ({ ...r, rel: riskRel(x, r.parts) }));
-  const protocol = Object.keys(ACTIONS).map(f => ({ f, gain: potential(f, x, p), x: x[f] }))
-    .filter(c => c.x != null && c.gain > .05).sort((a, b) => b.gain - a.gain);
-  return { x, yrs, total, age, base, lifespan, mind, body, habit, score, immune, injury, risks, protocol, n: entries.length };
+/* ---------- daily checklist & adherence ---------- */
+const dayKey = (t = Date.now()) => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+const todayChecks = () => (S.checks || {})[dayKey()] || {};
+function toggleCheck(id) {
+  S.checks = S.checks || {}; const k = dayKey(), c = S.checks[k] = S.checks[k] || {};
+  if (c[id]) delete c[id]; else c[id] = Date.now();
+  const keep = new Set(Array.from({ length: 60 }, (_, i) => dayKey(Date.now() - i * 864e5)));
+  for (const d of Object.keys(S.checks)) if (!keep.has(d)) delete S.checks[d];
+  save();
 }
-const WINDOW = 14;
-const current = () => analyze(sorted().slice(-WINDOW));
-const entryScore = e => analyze([e]).score;
+function adherence(skipToday = false) {
+  const out = {};
+  for (let i = skipToday ? 1 : 0; i < WINDOW; i++) {
+    const c = (S.checks || {})[dayKey(Date.now() - i * 864e5)] || {}, day = {};
+    for (const id of Object.keys(c)) { const m = /^(do|stop):(\w+)$/.exec(id); if (m) day[m[2]] = Math.min(1, (day[m[2]] || 0) + (m[1] === 'do' ? 1 : .5)); }
+    for (const f in day) out[f] = (out[f] || 0) + day[f] / WINDOW;
+  }
+  return out;
+}
+const windowEntries = () => sorted().slice(-WINDOW);
+const current = () => analyze(windowEntries(), { adh: adherence() });
 const entryHabit = e => analyze([e]).habit;
+const entryLife = (all, i) => analyze(all.slice(0, i + 1).slice(-WINDOW)).lifespan;
+
+/* ---------- body systems (pictures instead of scores) ---------- */
+function systemsFor(a, e, map) {
+  const sym = (e && e.symptoms) || {};
+  const recentMap = map && map.t > Date.now() - 7 * 864e5 ? map : null;
+  return SYSTEMS.map(sy => {
+    let s = 0, t = 0; const parts = [];
+    for (const [f, w] of Object.entries(sy.f)) { const v = a.xr[f]; if (v == null) continue; s += v * w; t += w; parts.push([f, v]); }
+    let score = t ? s / t : .6;
+    const syms = SYMPTOMS.filter(x => sy.sym.includes(x.g) && sym[x.id]);
+    score -= Math.min(.45, syms.reduce((acc, x) => acc + .07 * sym[x.id], 0));
+    const worst = sy.map && recentMap ? recentMap.dots.reduce((m, d) => Math.max(m, d.level), 0) : 0;
+    score -= worst >= 7 ? .25 : worst >= 4 ? .12 : 0;
+    score = clamp(score);
+    const st = score < .35 ? 0 : score < .55 ? 1 : score < .75 ? 2 : 3;
+    parts.sort((p, q) => p[1] - q[1]);
+    const low = parts.filter(([, v]) => v < .5).slice(0, 2).map(([f]) => LOW_TXT[f] || FACTORS[f].name.toLowerCase());
+    const why = syms.length ? syms.slice(0, 2).map(x => x.label).join(', ') + (worst >= 4 ? ', body-map pain' : '')
+      : worst >= 4 ? `Pain on your body map (${worst}/10)` : low.length ? low.join(' & ').replace(/^./, c => c.toUpperCase()) : st >= 3 ? 'All signals look good' : 'Mostly in a good place';
+    return { ...sy, score, st, why };
+  });
+}
+const LOW_TXT = { movement: 'little movement', fitness: 'low stamina', nutrition: 'poor diet', sitting: 'lots of sitting', calm: 'high stress', strength: 'little strength work', mood: 'low mood', focus: 'foggy focus', purpose: 'low purpose', nature: 'little daylight', screens: 'heavy screen time', sleep: 'poor sleep', energy: 'low energy', hydration: 'low water', gut: 'upset digestion', comfort: 'pain', connection: 'feeling isolated', smoking: 'smoking', alcohol: 'drinking' };
+const STATE_COL = [['#ffe1e6', '#f0607e'], ['#fff1d9', '#e8a23a'], ['#ece9ff', '#8a7cf0'], ['#dcf7ee', '#1fb889']];
+const ART = {
+  brain: '<path class="body" d="M32 15c-5-6-17-4-18 6-6 3-6 13 0 16-1 9 9 13 15 9h6c6 4 16 0 15-9 6-3 6-13 0-16-1-10-13-12-18-6z"/><path class="ln" d="M32 15v31M21 24c3-2 6-1 7 1M43 24c-3-2-6-1-7 1M19 34c4 2 7 1 9-2M45 34c-4 2-7 1-9-2"/>',
+  heart: '<path class="body" d="M32 52C15 41 9 31 13 23c4-8 14-8 19 0 5-8 15-8 19 0 4 8-2 18-19 29z"/><path class="ln" d="M17 31h8l3-6 4 11 3-5h12"/>',
+  energy: '<rect class="body" x="12" y="19" width="36" height="27" rx="6"/><rect class="nub" x="49" y="27" width="4" height="11" rx="1.5"/><rect class="fill" x="16" y="23" height="19" rx="3" data-w="28"/>',
+  gut: '<path class="body" d="M25 9h8v11c0 4 2 6 6 6 9 0 15 7 13 15-2 11-15 15-27 11-11-4-11-19-3-25 4-3 3-6 3-10z"/><path class="ln" d="M24 36c4 3 9 3 13 0M28 44c3 1 7 1 10-1"/>',
+  immune: '<path class="body" d="M32 9l19 7v14c0 12-8 20-19 25-11-5-19-13-19-25V16z"/><path class="ln" d="M23 32l6 6 12-13"/>',
+  joints: '<circle class="body" cx="15" cy="25" r="7"/><circle class="body" cx="15" cy="39" r="7"/><circle class="body" cx="49" cy="25" r="7"/><circle class="body" cx="49" cy="39" r="7"/><rect class="body" x="15" y="26" width="34" height="12" rx="2"/><rect class="cover" x="17" y="27.5" width="30" height="9"/>',
+  social: '<circle class="body" cx="24" cy="23" r="7"/><circle class="body" cx="42" cy="25" r="6"/><path class="body" d="M11 49c1-9 6-14 13-14s12 5 13 14z"/><path class="body" d="M33 49c1-7 4-11 9-11s9 4 10 11z"/>'
+};
+const OVER = [
+  '<g class="flames"><path d="M20 16c-4-5 0-9 1-13 3 4 7 8 3 13z"/><path d="M30 13c-5-6 0-11 2-15 4 5 8 10 3 15z"/><path d="M41 16c-4-5 0-9 1-13 3 4 7 8 3 13z"/></g>',
+  '<g class="sweat"><path d="M52 10c3 4 4 6 4 8a4 4 0 0 1-8 0c0-2 1-4 4-8z"/><path class="ln2" d="M6 14q3-3 6 0M6 20q3-3 6 0"/></g>',
+  '',
+  '<g class="spark"><path d="M54 8l1.6 4.4L60 14l-4.4 1.6L54 20l-1.6-4.4L48 14l4.4-1.6z"/><path d="M9 44l1.2 3.3L13.5 48.5l-3.3 1.2L9 53l-1.2-3.3L4.5 48.5l3.3-1.2z"/></g>'
+];
+function sysArt(sy) {
+  const [bg, fg] = STATE_COL[sy.st];
+  let art = ART[sy.id];
+  if (sy.id === 'energy') art = art.replace('data-w="28"', `width="${Math.max(3, 28 * sy.score).toFixed(1)}"`);
+  return `<svg class="sys-art st${sy.st}" viewBox="0 0 64 64" style="--bg:${bg};--fg:${fg}" aria-hidden="true">${art}${OVER[sy.st]}</svg>`;
+}
+function systemsGrid(list) {
+  return `<div class="sys-grid">${list.map(sy => `<div class="sys st${sy.st}">${sysArt(sy)}<div class="sys-b"><div class="sys-n">${esc(sy.name)}</div><div class="sys-s">${esc(sy.states[sy.st])}</div><div class="sys-w">${esc(sy.why)}</div></div></div>`).join('')}</div>`;
+}
 
 /* ---------- monthly goal ---------- */
 const monthKey = t => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
@@ -290,71 +362,90 @@ function renderOnboard(edit) {
   });
 }
 
+function lifeRange(lo, base, now, hi) {
+  const min = Math.min(lo, base, now) - 1, max = Math.max(hi, base, now) + 1, pos = v => ((v - min) / (max - min) * 100).toFixed(1);
+  return `<div class="lr-bar"><div class="lr-fill" style="left:${pos(lo)}%;width:${(pos(hi) - pos(lo)).toFixed(1)}%"></div>
+    <span class="lr-mk lo" style="left:${pos(lo)}%"></span><span class="lr-mk avg" style="left:${pos(base)}%"></span><span class="lr-mk hi" style="left:${pos(hi)}%"></span><span class="lr-now" style="left:${pos(now)}%"></span></div>
+    <div class="lr-legend"><div><i class="lo"></i>Without protocols<b class="num">${lo.toFixed(1)}</b></div><div><i class="avg"></i>US average<b class="num">${base.toFixed(1)}</b></div><div><i class="now"></i>Today<b class="num">${now.toFixed(1)}</b></div><div><i class="hi"></i>Your potential<b class="num">${hi.toFixed(1)}</b></div></div>`;
+}
+const chk = (id, on) => `<button class="chk${on ? ' on' : ''}" data-chk="${id}" aria-pressed="${on ? 'true' : 'false'}" aria-label="Mark done"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>`;
+const yrsFmt = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2);
+
 function renderPulse() {
   setTab('pulse');
   const all = sorted();
   if (!all.length) {
-    const nm = '';
+    const base = baselineLE(S.profile);
     view().innerHTML = `${header()}
       <section class="card hero center">
-        <div class="eyebrow">Welcome${nm}</div>
-        ${ring(0, { size: 190, stroke: 12, inner: `<div class="big num">–</div><div class="unit">Life Force score</div>` })}
-        <p class="muted">Your first scan takes about 45 seconds. Answer a few quick questions and get personal, research-backed tips straight away.</p>
+        <div class="eyebrow">US average for your age & sex</div>
+        <div class="big num">${base.toFixed(1)}<span class="unit-in">yrs</span></div>
+        <p class="muted">That's your starting point from the US life table ${cite('ssa2019')}. Your first scan takes about a minute, and then every habit you log moves your estimate up or down.</p>
         <a class="btn primary full" href="#/scan">Start my first scan</a>
       </section>${disclaimer()}`;
-    animate(view()); return;
+    return;
   }
-  const a = current(), g = goal(), last = all[all.length - 1];
-  const reach = a.protocol.slice(0, 3).reduce((t, c) => t + c.gain, 0);
-  const yrsRows = Object.entries(a.yrs).filter(([, v]) => Math.abs(v) > .04).sort((p, q) => q[1] - p[1]);
-  const maxAbs = Math.max(1, ...yrsRows.map(([, v]) => Math.abs(v)));
-  const tips = scanTips(last), map = latestMap();
+  const scroll = view().scrollTop;
+  const win = windowEntries(), adhAll = adherence(), checks = todayChecks();
+  const a = analyze(win, { adh: adhAll }), lo = analyze(win), hi = analyze(win, { ideal: true }), prevDay = analyze(win, { adh: adherence(true) });
+  const g = goal(), last = all[all.length - 1], map = latestMap();
+  const sys = systemsFor(a, last, map);
+  const yrsRows = Object.entries(a.yrs).filter(([, v]) => Math.abs(v) > .004).sort((p, q) => q[1] - p[1]);
+  const maxAbs = Math.max(.5, ...yrsRows.map(([, v]) => Math.abs(v)));
+  const tips = scanTips(last);
   const regionKeys = map ? [...new Set([...map.dots].sort((p, q) => q.level - p.level).map(d => regionOf(d).key))] : [];
+  const symList = SYMPTOMS.filter(x => last.symptoms && last.symptoms[x.id]).sort((p, q) => last.symptoms[q.id] - last.symptoms[p.id]);
   const tipFor = f => tips.find(t => t.factor === f);
+  const life = a.protocol.filter(c => c.life), extraActs = a.protocol.filter(c => !c.life);
   const stopList = [
-    ...a.protocol.filter(c => c.x < .5).map(c => ({ text: ACTIONS[c.f].stop, why: (tipFor(c.f) || {}).text, st: ACTIONS[c.f].study, tag: FACTORS[c.f].name })),
-    ...['focus', 'energy', 'comfort'].filter(f => a.x[f] != null && a.x[f] < .5).map(f => ({ text: STOPS[f], why: (tipFor(f) || {}).text, st: (tipFor(f) || {}).st, tag: FACTORS[f].name })),
-    ...regionKeys.map(k => { const d = map.dots.filter(x => regionOf(x).key === k).sort((p, q) => q.level - p.level)[0]; return { text: REGIONS[k].stop, why: `From your body map: ${regionOf(d).label}, ${d.level}/10, ${d.type.toLowerCase()}.`, st: REGIONS[k].study, tag: REGIONS[k].front }; })
+    ...a.protocol.filter(c => c.x < .5).map(c => ({ id: 'stop:' + c.f, text: ACTIONS[c.f].stop, why: (tipFor(c.f) || {}).text, st: ACTIONS[c.f].study, tag: FACTORS[c.f].name })),
+    ...['focus', 'energy', 'comfort'].filter(f => a.x[f] != null && a.x[f] < .5).map(f => ({ id: 'stop:' + f, text: STOPS[f], why: (tipFor(f) || {}).text, st: (tipFor(f) || {}).st, tag: FACTORS[f].name })),
+    ...symList.filter(x => x.stop).map(x => ({ id: 'syms:' + x.id, text: x.stop, why: `You logged ${x.label.toLowerCase()} (${SEVERITY[last.symptoms[x.id]].toLowerCase()}).`, st: x.st, tag: x.label })),
+    ...regionKeys.map(k => { const d = map.dots.filter(x => regionOf(x).key === k).sort((p, q) => q.level - p.level)[0]; return { id: 'rgs:' + k, text: REGIONS[k].stop, why: `From your body map: ${regionOf(d).label}, ${d.level}/10, ${d.type.toLowerCase()}.`, st: REGIONS[k].study, tag: REGIONS[k].front }; })
   ];
+  const ids = [...life.map(c => 'do:' + c.f), ...extraActs.map(c => 'do:' + c.f), ...regionKeys.flatMap(k => REGIONS[k].tips.map((_, i) => `rg:${k}:${i}`)), ...symList.map(x => 'sym:' + x.id), ...stopList.map(x => x.id)];
+  const done = ids.filter(id => checks[id]).length;
+  const todayDelta = a.lifespan - prevDay.lifespan;
   view().innerHTML = `${header()}
   <div class="greet">Last scan ${fmtDT(last.t)}</div>
-  <section class="card hero" style="--i:0">
-    <div class="hero-top">
-      ${ring(a.score / 100, { size: 200, stroke: 14, inner: `<div class="eyebrow tight">Life Force</div><div class="big num" data-count="${a.score}">0</div><div class="unit">${verdict(a.score)}</div>` })}
-    </div>
-    ${reach > .05 ? `<div class="reach"><span class="reach-n num">+${reach.toFixed(1)}</span><span>healthy years within reach from your top 3 habits</span></div>` : `<div class="reach"><span>You're near the top on every habit. Keep it going!</span></div>`}
+  <section class="card hero life-hero" style="--i:0">
+    <div class="eyebrow">Your lifespan estimate · today</div>
+    <div class="big num"><span data-count="${a.lifespan.toFixed(1)}" data-dec="1">0</span><span class="unit-in">yrs</span></div>
+    <div class="chips"><span class="chip ${a.lifespan >= a.base ? 'up' : 'down'}">${sign(a.lifespan - a.base, 1)} yrs vs US average</span>${todayDelta > .0005 ? `<span class="chip up">${yrsFmt(todayDelta)} from today's protocols</span>` : `<span class="chip">Check off protocols to climb</span>`}</div>
+    ${lifeRange(lo.lifespan, a.base, a.lifespan, hi.lifespan)}
+    <div class="reach">${hi.lifespan - a.lifespan > .05 ? `<span class="reach-n num">+${(hi.lifespan - a.lifespan).toFixed(1)}</span><span>more years are possible if you follow every protocol daily. Your estimate recalculates every day from your last ${WINDOW} days of scans and check-offs.</span>` : `<span>You're at your potential. Keep the streak going.</span>`}</div>
   </section>
 
-  <section class="trio" style="--i:1">
-    ${[['Habits', Math.round((a.habit ?? 0) * 100), 'g-gold'], ['Mind', Math.round((a.mind ?? 0) * 100), 'g-mind'], ['Body', Math.round((a.body ?? 0) * 100), 'g-body']].map(([l, v, gr]) =>
-      `<div class="card mini">${ring(v / 100, { size: 84, stroke: 8, grad: gr, inner: `<div class="mid num" data-count="${v}">0</div>` })}<div class="mini-l">${l}</div></div>`).join('')}
-  </section>
+  <section class="card" style="--i:1"><div class="card-h"><div class="eyebrow">How your body is doing</div><span class="muted small">from your latest data</span></div>${systemsGrid(sys)}</section>
 
   ${g ? `<section class="card goal" style="--i:2">
     <div class="goal-row">
       ${ring(g.progress, { size: 76, stroke: 8, grad: 'g-gold', inner: `<div class="sm num">${Math.round(g.progress * 100)}%</div>` })}
       <div class="goal-txt"><div class="eyebrow">Monthly goal · ${g.daysLeft}d left</div>
         <div class="goal-h">Raise healthy habits ${g.pct}%</div>
-        <div class="muted small">Habit score <b class="num">${g.cur.toFixed(0)}</b> → target <b class="num">${g.target.toFixed(0)}</b> (from ${g.src})${g.lever ? ` · biggest lever: <b>${FACTORS[g.lever].name}</b>` : ''}</div></div>
+        <div class="muted small">Healthy habits <b class="num">${g.cur.toFixed(0)}%</b> → target <b class="num">${g.target.toFixed(0)}%</b> (from ${g.src})${g.lever ? ` · biggest lever: <b>${FACTORS[g.lever].name}</b>` : ''}</div></div>
     </div></section>` : ''}
 
-  <section class="card" style="--i:3">
-    <div class="card-h"><div class="eyebrow">Today's protocol</div><span class="muted small">ranked by years at stake</span></div>
-    ${a.protocol.length ? a.protocol.map((c, i) => { const t = tipFor(c.f); return `<div class="proto${i > 2 ? ' minor' : ''}">
-      <div class="proto-n num">${i + 1}</div>
-      <div class="proto-b"><div class="proto-t">${esc(ACTIONS[c.f].do)}</div>${t ? `<div class="proto-why ${t.key}">${esc(t.text)}</div>` : ''}<div class="proto-m"><span class="tag">${FACTORS[c.f].name}${t ? ' · ' + t.val : ''}</span>${cite(ACTIONS[c.f].study)}${t && t.st && t.st !== ACTIONS[c.f].study ? cite(t.st) : ''}</div></div>
-      <div class="proto-g num">+${c.gain.toFixed(1)}<small>yrs</small></div></div>`; }).join('') : `<p class="muted">You are close to the evidence ceiling on every habit. Keep it up.</p>`}
+  <section class="card proto-card" style="--i:3">
+    <div class="card-h"><div class="eyebrow">Today's protocol</div><span class="muted small num">${done}/${ids.length} done · resets at midnight</span></div>
+    <div class="pbar"><i style="width:${ids.length ? done / ids.length * 100 : 0}%"></i></div>
+    ${life.length ? life.map((c, i) => { const t = tipFor(c.f), on = !!checks['do:' + c.f]; return `<div class="proto${on ? ' done' : ''}${i > 2 ? ' minor' : ''}">
+      ${chk('do:' + c.f, on)}
+      <div class="proto-b"><div class="proto-t">${esc(ACTIONS[c.f].do)}</div>${t ? `<div class="proto-why ${t.key}">${esc(t.text)}</div>` : ''}<div class="proto-m"><span class="tag">${FACTORS[c.f].name}${t ? ' · ' + t.val : ''}</span>${cite(FACTORS[c.f].study || ACTIONS[c.f].study)}${t && t.st && t.st !== FACTORS[c.f].study ? cite(t.st) : ''}</div></div>
+      <div class="proto-g num"><span class="today ${on ? 'on' : ''}">${on ? '✓ ' : ''}${yrsFmt(c.todayGain)}<small>${on ? 'banked today' : 'today'}</small></span><span class="kept">+${c.gain.toFixed(2)}<small>yrs if kept up</small></span></div></div>`; }).join('') : `<p class="muted">You are at the evidence ceiling on every lifespan habit. Keep it up.</p>`}
+    ${extraActs.map(c => { const on = !!checks['do:' + c.f], t = tipFor(c.f); return `<div class="proto minor${on ? ' done' : ''}">${chk('do:' + c.f, on)}<div class="proto-b"><div class="proto-t">${esc(ACTIONS[c.f].do)}</div>${t ? `<div class="proto-why ${t.key}">${esc(t.text)}</div>` : ''}<div class="proto-m"><span class="tag">${FACTORS[c.f].name}${t ? ' · ' + t.val : ''}</span>${cite(ACTIONS[c.f].study)}</div></div><div class="proto-g"><span class="kept"><small>wellbeing</small></span></div></div>`; }).join('')}
+    ${symList.length ? `<div class="proto-sub">For your symptoms</div>${symList.map(x => { const on = !!checks['sym:' + x.id]; return `<div class="tip-row chkrow${on ? ' done' : ''}">${chk('sym:' + x.id, on)}<div><b>${esc(x.label)} · ${SEVERITY[last.symptoms[x.id]]}</b> ${esc(x.tip)} ${cite(x.st)}</div></div>`; }).join('')}` : ''}
+    ${regionKeys.length ? `<div class="proto-sub">For your body map</div>${regionKeys.map(k => `<div class="rg-block"><b>${esc(REGIONS[k].front)}</b>${REGIONS[k].tips.map((x, i) => { const id = `rg:${k}:${i}`, on = !!checks[id]; return `<div class="tip-row chkrow${on ? ' done' : ''}">${chk(id, on)}<div>${esc(x)}</div></div>`; }).join('')}${cite(REGIONS[k].study)}</div>`).join('')}` : ''}
     ${(() => { const extra = tips.filter(t => !a.protocol.some(c => c.f === t.factor)); return extra.length ? `<div class="proto-sub">More from your latest scan</div>${extra.map(t => `<div class="tip-row ${t.key}"><span class="pip"></span><div><b>${esc(t.label)} · ${t.val}</b> ${esc(t.text)} ${cite(t.st)}</div></div>`).join('')}` : ''; })()}
-    ${regionKeys.length ? `<div class="proto-sub">For your body map</div>${regionKeys.map(k => `<div class="tip-row region"><span class="pip"></span><div><b>${esc(REGIONS[k].front)}</b><ul class="tips">${REGIONS[k].tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${cite(REGIONS[k].study)}</div></div>`).join('')}` : ''}
   </section>
 
-  ${stopList.length ? `<section class="card stop" style="--i:4"><div class="card-h"><div class="eyebrow">Stop doing</div><span class="muted small">${stopList.length} thing${stopList.length > 1 ? 's' : ''}</span></div>
-    ${stopList.map(x => `<div class="stop-row"><span class="x">✕</span><div><div>${esc(x.text)}</div><div class="stop-m"><span class="tag">${esc(x.tag)}</span>${x.why ? `<span class="muted small">${esc(x.why)}</span>` : ''} ${cite(x.st)}</div></div></div>`).join('')}</section>` : ''}
+  ${stopList.length ? `<section class="card stop" style="--i:4"><div class="card-h"><div class="eyebrow">Stop doing</div><span class="muted small">tap ✓ when you avoided it today</span></div>
+    ${stopList.map(x => { const on = !!checks[x.id], c = isPick(x.id.slice(5)) || (FACTORS[x.id.slice(5)] || {}).hr ? a.protocol.find(p => 'stop:' + p.f === x.id) : null; return `<div class="stop-row${on ? ' done' : ''}">${chk(x.id, on)}<div><div>${esc(x.text)}</div><div class="stop-m"><span class="tag">${esc(x.tag)}</span>${c ? `<span class="tag pos">${yrsFmt(c.todayGain / 2)} today</span>` : ''}${x.why ? `<span class="muted small">${esc(x.why)}</span>` : ''} ${cite(x.st)}</div></div></div>`; }).join('')}</section>` : ''}
 
   <section class="card" style="--i:5">
-    <div class="card-h"><div class="eyebrow">Where your years come from</div><span class="muted small">vs avg adult</span></div>
+    <div class="card-h"><div class="eyebrow">Where your years come from</div><span class="muted small">vs US average</span></div>
     ${yrsRows.map(([f, v]) => { const w = Math.abs(v) / maxAbs * 50; const nm = f === 'bmi' ? 'Body weight' : FACTORS[f].name; const st = f === 'bmi' ? 'psc2009' : FACTORS[f].study;
-      return `<div class="yrow"><div class="yname">${nm}</div><div class="ybar"><div class="ymid"></div><div class="yfill ${v >= 0 ? 'pos' : 'neg'}" style="${v >= 0 ? 'left:50%' : `left:${50 - w}%`};width:${w}%"></div></div><button class="yval num ${v >= 0 ? 'pos' : 'neg'}" data-study="${st}">${sign(v)}</button></div>`; }).join('')}
+      return `<div class="yrow"><div class="yname">${nm}</div><div class="ybar"><div class="ymid"></div><div class="yfill ${v >= 0 ? 'pos' : 'neg'}" style="${v >= 0 ? 'left:50%' : `left:${50 - w}%`};width:${w}%"></div></div><button class="yval num ${v >= 0 ? 'pos' : 'neg'}" data-study="${st}">${yrsFmt(v)}</button></div>`; }).join('')}
   </section>
 
   <section class="card" style="--i:6">
@@ -362,15 +453,11 @@ function renderPulse() {
     ${a.risks.map(r => { const pct = Math.round(r.rel * 100); const w = clamp(Math.abs(r.rel) / .5) * 50;
       return `<button class="risk" data-study="${r.study}"><span class="rname">${r.name}</span><span class="ybar"><span class="ymid"></span><span class="yfill ${pct <= 0 ? 'pos' : 'neg'}" style="${pct <= 0 ? `left:${50 - w}%` : 'left:50%'};width:${w}%"></span></span><span class="rval num ${pct <= 0 ? 'pos' : 'neg'}">${pct <= 0 ? '↓' : '↑'}${Math.abs(pct)}%</span></button>`; }).join('')}
   </section>
-
   ${bodyCard()}
-  <section class="card gauges" style="--i:7">
-    ${gauge(a.immune, 'Immune readiness', 'g-mind')}
-    ${gauge(a.injury, 'Injury resilience', 'g-body')}
-  </section>
-  <div class="gauge-note muted small">Immune readiness weighs sleep, stress, diet and activity (${cite('prather2015')}). Injury resilience weighs strength, activity, sleep, diet and pain (${cite('lauersen2014')}).</div>
   ${disclaimer()}`;
+  if (scroll) { view().scrollTop = scroll; $$('.arc[data-off]', view()).forEach(el => { el.style.transition = 'none'; el.style.strokeDashoffset = el.dataset.off; }); $$('[data-count]', view()).forEach(el => { el.textContent = (+el.dataset.count).toFixed(+(el.dataset.dec || 0)); el.removeAttribute('data-count'); }); }
   animate(view());
+  view().onclick = e => { const b = e.target.closest('[data-chk]'); if (!b) return; buzz(b.classList.contains('on') ? 6 : 14); toggleCheck(b.dataset.chk); view().classList.add('static'); renderPulse(); };
 }
 
 function disclaimer() {
@@ -385,7 +472,8 @@ function renderScan(params) {
   const editing = editId ? S.checkins.find(e => e.id === editId) : null;
   const all = sorted(), last = all[all.length - 1];
   const seed = editing || last;
-  const draft = !editing && pendingScan ? pendingScan : { answers: seed ? { ...seed.answers } : {}, smoking: seed ? seed.smoking : null, alcohol: seed ? seed.alcohol : null, notes: editing && editing.notes ? { ...editing.notes } : {} };
+  const draft = !editing && pendingScan ? pendingScan : { answers: seed ? { ...seed.answers } : {}, smoking: seed ? seed.smoking : null, alcohol: seed ? seed.alcohol : null, notes: editing && editing.notes ? { ...editing.notes } : {}, symptoms: editing && editing.symptoms ? { ...editing.symptoms } : {} };
+  if (!draft.symptoms) draft.symptoms = {};
   if (!draft.notes) draft.notes = {};
   if (!editing) pendingScan = draft;
   const noteUI = id => { const v = draft.notes[id] || ''; return `<button type="button" class="note-btn" data-note="${id}">✎ ${v ? 'Edit your description' : 'Describe it'}</button><textarea class="note ${v ? '' : 'hide'}" data-note-for="${id}" rows="2" maxlength="600" placeholder="Describe it in your own words…">${esc(v)}</textarea>`; };
@@ -403,6 +491,10 @@ function renderScan(params) {
       <div class="scale">${chips(q, draft.answers[q.id])}</div>
       <div class="q-ends"><span>${q.lo}</span><span>${q.hi}</span></div>
       <div class="insight" id="in-${q.id}"></div>${q.id === 'pain' ? `<a class="bm-link" href="#/body">${bodyIcon()}<span>Mark where it hurts on the body map</span><b>→</b></a>` : ''}${noteUI(q.id)}</div>`).join('')}`).join('')}
+  <div class="group-h"><span class="dot body"></span>Symptoms today</div>
+  <div class="q card sym-card"><div class="q-h"><span class="q-a">Tap any you have. Tap again for moderate, then severe, then off. Optional.</span></div>
+    ${SYM_GROUPS.map(([g, gl]) => `<div class="sym-g">${gl}</div><div class="tagset sym-set">${SYMPTOMS.filter(x => x.g === g).map(x => `<button type="button" class="sym sev${draft.symptoms[x.id] || 0}" data-sym="${x.id}">${x.label}<i></i></button>`).join('')}</div>`).join('')}
+    <div class="insight" id="in-sym"></div>${noteUI('symptoms')}</div>
   <div class="group-h"><span class="dot life"></span>Lifestyle</div>
   ${PICKS.map(pk => `<div class="q card" data-qcard="${pk.id}"><div class="q-h"><span class="q-l">${pk.label}</span></div>
     <div class="seg pick" data-pick="${pk.id}">${pk.options.map(o => `<button type="button" data-v="${o.v}" class="${draft[pk.id] != null && String(draft[pk.id]) === String(o.v) ? 'on' : ''}">${o.l}</button>`).join('')}</div>
@@ -419,11 +511,12 @@ function renderScan(params) {
   const total = QUESTIONS.length + PICKS.length;
   function updateLive(flash) {
     const ready = complete();
-    const s1 = entryScore(draft);
+    const adh = adherence(), la = analyze([...history.slice(-(WINDOW - 1)), draft], { adh }), lb = history.length ? analyze(history.slice(-WINDOW), { adh }) : null;
+    const dl = lb ? la.lifespan - lb.lifespan : 0;
     live.innerHTML = `<div class="live-in ${flash ? 'flash' : ''}">
       <div class="live-stats">
-        <div><div class="eyebrow tight">Live score</div><div class="lv num">${answered() ? s1 : '–'}</div></div>
-        <div><div class="eyebrow tight">Habits</div><div class="lv num">${answered() ? Math.round((analyze([draft]).habit ?? 0) * 100) : '–'}</div></div>
+        <div><div class="eyebrow tight">Lifespan</div><div class="lv num">${answered() ? la.lifespan.toFixed(1) : '–'}</div></div>
+        <div><div class="eyebrow tight">Change</div><div class="lv num ${dl >= 0 ? 'pos' : 'neg'}">${lb && answered() ? yrsFmt(dl) : '–'}</div></div>
         <div><div class="eyebrow tight">Done</div><div class="lv num">${answered()}<small>/${total}</small></div></div>
       </div>
       <button class="btn primary" id="lock" ${ready ? '' : 'disabled'}>${editing ? 'Save' : 'Lock in'}</button></div>`;
@@ -453,6 +546,17 @@ function renderScan(params) {
       showInsight(q.id, key, q.insight[key]);
       updateLive(true); return;
     }
+    const sb = e.target.closest('[data-sym]');
+    if (sb) {
+      buzz(6);
+      const id = sb.dataset.sym, nv = ((draft.symptoms[id] || 0) + 1) % 4, sx = SYMPTOMS.find(x => x.id === id);
+      if (nv) draft.symptoms[id] = nv; else delete draft.symptoms[id];
+      sb.className = 'sym sev' + nv;
+      const el = $('#in-sym');
+      if (nv) { el.className = 'insight show ' + (nv === 3 ? 'bad' : 'ok'); el.innerHTML = `<span class="pip"></span><div><b>${esc(sx.label)} · ${SEVERITY[nv]}.</b> ${esc(sx.tip)} ${cite(sx.st)}</div>`; }
+      else el.className = 'insight';
+      updateLive(true); return;
+    }
     const pb = e.target.closest('.pick button');
     if (pb) {
       buzz(6);
@@ -470,11 +574,11 @@ function renderScan(params) {
     buzz(20);
     const notes = {}; for (const [k, v] of Object.entries(draft.notes)) if (v && v.trim()) notes[k] = v.trim();
     if (editing) {
-      Object.assign(editing, { answers: { ...draft.answers }, smoking: draft.smoking, alcohol: draft.alcohol, notes });
+      Object.assign(editing, { answers: { ...draft.answers }, smoking: draft.smoking, alcohol: draft.alcohol, notes, symptoms: { ...draft.symptoms } });
       const w = $('#when'); if (w && w.value) { const t = new Date(w.value).getTime(); if (!isNaN(t)) editing.t = t; }
       save(); toast('Scan updated'); location.hash = '#/trends';
     } else {
-      const e = { id: uid(), t: Date.now(), answers: { ...draft.answers }, smoking: draft.smoking, alcohol: draft.alcohol, notes };
+      const e = { id: uid(), t: Date.now(), answers: { ...draft.answers }, smoking: draft.smoking, alcohol: draft.alcohol, notes, symptoms: { ...draft.symptoms } };
       pendingScan = null;
       S.checkins.push(e); save(); location.hash = '#/result?id=' + e.id;
     }
@@ -484,7 +588,7 @@ function renderScan(params) {
 function toLocalInput(t) { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 
 /* ----- result ----- */
-function noteLabel(k) { return k === 'general' ? 'In your own words' : Q[k] ? Q[k].label : (PICKS.find(p => p.id === k) || {}).label || k; }
+function noteLabel(k) { return k === 'general' ? 'In your own words' : k === 'symptoms' ? 'Symptoms' : Q[k] ? Q[k].label : (PICKS.find(p => p.id === k) || {}).label || k; }
 function notesCard(e) {
   const list = Object.entries(e.notes || {}).filter(([, v]) => v);
   if (!list.length) return '';
@@ -497,30 +601,30 @@ function renderResult(params) {
   const all = sorted(), idx = all.findIndex(e => e.id === params.get('id'));
   if (idx < 0) { location.hash = '#/pulse'; return; }
   const e = all[idx], prev = all[idx - 1];
-  const s = entryScore(e), ps = prev ? entryScore(prev) : null;
   const one = analyze([e]);
+  const life = entryLife(all, idx), plife = prev ? entryLife(all, idx - 1) : null;
   const scored = QUESTIONS.map(q => ({ q, g: normQ(q, e.answers[q.id]) })).sort((p, q) => p.g - q.g);
-  const worst = scored.slice(0, 2), best = scored[scored.length - 1];
-  const top = one.protocol[0];
+  const worst = scored.slice(0, 3), best = scored[scored.length - 1];
+  const top = one.protocol.find(c => c.life);
+  const syms = SYMPTOMS.filter(x => e.symptoms && e.symptoms[x.id]);
   view().innerHTML = `${header('Scan locked in')}
   <section class="card hero center result" style="--i:0">
-    <div class="eyebrow">Life Force score</div>
-    ${ring(s / 100, { size: 190, stroke: 12, inner: `<div class="big num" data-count="${s}">0</div><div class="unit">${verdict(s)}</div>` })}
-    <div class="row gap center-row">
-      ${ps != null ? `<div class="chip ${s - ps >= 0 ? 'up' : 'down'}">${s - ps >= 0 ? '▲' : '▼'} ${Math.abs(s - ps)} vs last</div>` : '<div class="chip">First scan</div>'}
-      <div class="chip">Habits ${Math.round((one.habit ?? 0) * 100)}</div>
-    </div>
+    <div class="eyebrow">Lifespan estimate</div>
+    <div class="big num"><span data-count="${life.toFixed(1)}" data-dec="1">0</span><span class="unit-in">yrs</span></div>
+    <div class="chips">${plife != null ? `<span class="chip ${life - plife >= 0 ? 'up' : 'down'}">${yrsFmt(life - plife)} yrs since last scan</span>` : '<span class="chip">First scan</span>'}<span class="chip">US average ${baselineLE(S.profile).toFixed(1)}</span></div>
   </section>
-  <section class="card" style="--i:1"><div class="eyebrow">Instant read</div>
+  <section class="card" style="--i:1"><div class="eyebrow">How your body is doing</div>${systemsGrid(systemsFor(analyze(all.slice(0, idx + 1).slice(-WINDOW)), e, latestMap()))}</section>
+  <section class="card" style="--i:2"><div class="eyebrow">Instant read</div>
     ${worst.map(({ q, g }) => { const key = g < .35 ? 'bad' : g < .7 ? 'ok' : 'good'; const [t, st] = q.insight[key];
       return `<div class="read ${key}"><div class="read-h"><span>${q.label}</span><span class="num">${e.answers[q.id]}/10</span></div><div>${esc(t)} ${cite(st)}</div></div>`; }).join('')}
     <div class="read good"><div class="read-h"><span>Strongest: ${best.q.label}</span><span class="num">${e.answers[best.q.id]}/10</span></div><div>${esc(best.q.insight[best.g < .7 ? 'ok' : 'good'][0])}</div></div>
   </section>
   ${top ? `<section class="card focus-card" style="--i:2"><div class="eyebrow">Your #1 move right now</div>
     <div class="focus-t">${esc(ACTIONS[top.f].do)}</div>
-    <div class="row between"><span class="muted small">${FACTORS[top.f].name} · up to <b class="pos">+${top.gain.toFixed(1)} yrs</b> if kept up</span>${cite(ACTIONS[top.f].study)}</div></section>` : ''}
+    <div class="row between"><span class="muted small">${FACTORS[top.f].name} · <b class="pos">+${top.gain.toFixed(2)} yrs</b> if kept up</span>${cite(FACTORS[top.f].study || ACTIONS[top.f].study)}</div></section>` : ''}
+  ${syms.length ? `<section class="card"><div class="eyebrow">Your symptoms</div>${syms.map(x => `<div class="read ${e.symptoms[x.id] === 3 ? 'bad' : 'ok'}"><div class="read-h"><span>${esc(x.label)}</span><span>${SEVERITY[e.symptoms[x.id]]}</span></div><div>${esc(x.tip)} ${cite(x.st)}</div></div>`).join('')}</section>` : ''}
   ${notesCard(e)}
-  <div class="row gap"><a class="btn ghost" href="#/coach">Ask the doc</a><a class="btn primary" href="#/pulse">Open Pulse</a></div>
+  <div class="row gap"><a class="btn ghost" href="#/coach">Ask the doc</a><a class="btn primary" href="#/pulse">See today's protocol</a></div>
   ${disclaimer()}`;
   animate(view());
 }
@@ -553,7 +657,13 @@ function regionReply(key) {
   const mapLine = mine.length ? `<div class="stat-line">On your body map (${fmtDate(map.t)}): ${mine.map(d => `<b>${esc(regionOf(d).label)}</b> ${d.level}/10, ${esc((d.type || '').toLowerCase())}${d.dur ? ', for ' + d.dur : ''}`).join('; ')}.</div>` : `<div class="stat-line"><a href="#/body">Mark it on your body map →</a> so I can track it over time.</div>`;
   return reply(`${R.front}: what the research says`, `<ul class="tips">${R.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`, null, R.study, mapLine + `<div class="check">${esc(R.check)}</div>`);
 }
+const SYM_WORDS = { burping: /(burp|belch)/i, bloating: /bloat/i, heartburn: /(heartburn|reflux|acid)/i, constipation: /constipat|can'?t poop/i, diarrhea: /(diarrh|loose stool|the runs)/i, gas: /(\bgas\b|gassy|fart|flatul)/i, nausea: /(nause|queasy|feel sick)/i, sneezing: /sneez/i, nose: /(runny|stuffy|congest|blocked nose)/i, throat: /sore throat/i, cough: /cough/i, fever: /(fever|chills)/i, eyes: /(itchy eyes|watery eyes)/i, rash: /(rash|hives)/i, itchy: /(itchy skin|dry skin|eczema)/i, cramps: /(muscle cramp|leg cramp|charley)/i, dizzy: /dizz/i, fog: /brain fog/i, tingling: /(tingl|pins and needles)/i, sweats: /night sweat/i, snoring: /snor/i, palpitations: /(palpitat|racing heart|heart racing|heart pounding)/i, urination: /(pee a lot|peeing|urinat)/i, sick: /(always sick|keep getting sick|sick often)/i, swelling: /swell/i };
+function symptomReply(id, c) {
+  const x = SYMPTOMS.find(s => s.id === id), recent = sorted().slice(-7), n = recent.filter(e => e.symptoms && e.symptoms[id]).length;
+  return reply(`${x.label}: what the research says`, esc(x.tip), x.stop ? 'Avoid: ' + esc(x.stop) : null, x.st, `<div class="stat-line">${n ? `You've logged this in <b>${n} of your last ${recent.length}</b> scans.` : 'Tick it under <b>Symptoms today</b> in your next scan so I can track it.'}</div>`);
+}
 const TOPICS = [
+  { re: /./, f: c => { const hit = Object.entries(SYM_WORDS).find(([, re]) => re.test(c.text)); return hit ? symptomReply(hit[0], c) : null; } },
   { re: /(pain|hurt|sore|ache|aching|injur|sprain|strain|stiff|swollen|tender|throb|numb|tingl|headache|migraine|cramp|nausea|bloat|stomach)/i, f: c => { const hit = REGION_WORDS.find(([, re]) => re.test(c.text)); return hit ? regionReply(hit[0]) : null; } },
   { re: /\b(water|hydrat|thirst|dehydrat)/i, f: c => reply('Hydration is a quiet longevity lever.', 'In a 25-year study, adults with markers of low fluid intake had up to 39% higher chronic disease risk and aged faster biologically.', 'Drink a full glass now, and keep a bottle in sight for the rest of the day.', 'dmitrieva2023', stat(c.a, 'hydration', 'hydration')) },
   { re: /(smok|vape|vaping|cigarette|nicotine|tobacco)/i, f: c => reply('This is the biggest single lever you have.', 'Smoking costs about 10 years of life. Quitting at 30 wins back about 10 years, at 40 about 9 and at 50 about 6. Quit-smoking services plus nicotine replacement roughly double success rates compared with willpower alone.', 'Set a quit date within 7 days and tell one person about it.', 'doll2004', stat(c.a, 'smoking', 'smoke-free score')) },
@@ -568,22 +678,22 @@ const TOPICS = [
   { re: /(coffee|caffeine|energy|sluggish|fatigue|drained|no energy)/i, f: c => reply('Energy is downstream of the basics.', 'Low energy usually comes from sleep debt, dehydration or too little movement. Caffeine within about 6 hours of bedtime can cut sleep quality, which makes tomorrow worse.', 'Drink a glass of water, take a 10-minute walk in daylight, and move your last coffee to before 2 pm.', 'cappuccio2010', stat(c.a, 'energy', 'energy')) },
   { re: /(focus|concentrat|distract|procrastinat|phone|screen|brain fog|scroll)/i, f: c => reply('Focus is trainable.', 'Constant task-switching and sleep debt are the two biggest focus killers.', 'Put your phone in another room and do a single 25-min block on one task. Then take a 5-min walk.', 'cappuccio2010', stat(c.a, 'focus', 'focus')) },
   { re: /(weight|fat|bmi|lose|obes|belly)/i, f: c => { const b = bmiOf(S.profile); return reply('Weight matters, and habits matter more.', `A BMI of 30–35 is linked to 2–4 fewer years of life. The habits behind weight (movement, whole-food diet, sleep) carry most of the benefit even before the scale moves.${b ? ` Your BMI from your profile: <b class="num">${b.toFixed(1)}</b>.` : ' Add height and weight in your profile to include BMI in your estimate.'}`, 'Build every meal around protein and vegetables first, and walk 10 minutes after your largest meal.', 'psc2009'); } },
-  { re: /(sick|cold|flu|immune|virus|infection|covid)/i, f: c => reply('Your immune system runs on sleep and calm.', `People sleeping under 6 hours were 4.2× more likely to get sick after virus exposure, and stress raised infection risk in a dose-dependent way.${c.a ? ` Your immune readiness: <b class="num">${c.a.immune}%</b>.` : ''}`, 'Prioritize 8 hours in bed tonight, drink water, and skip hard training until you feel better.', 'prather2015') },
-  { re: /(longer|lifespan|longevity|live long|years|aging|ageing|life expectancy|\bdie\b|death)/i, f: c => { if (!c.a) return reply('Run a scan first.', 'One quick scan and I\'ll show which habits can add the most healthy years for you.', '<a href="#/scan">Start a 45-sec scan →</a>', 'li2018'); const top = c.a.protocol.slice(0, 3); return reply('Your best levers for a longer, healthier life', `In a large US study, five habits (no smoking, healthy weight, 30+ min a day of activity, moderate alcohol and a quality diet) were linked to 12–14 extra years. Your biggest open levers are: ${top.map(t => `<b>${FACTORS[t.f].name}</b> (+${t.gain.toFixed(1)} yrs)`).join(', ') || 'none. You are near the ceiling'}.`, top[0] ? esc(ACTIONS[top[0].f].do) : 'Keep stacking days.', 'li2018'); } },
-  { re: /(score|how am i|status|progress|goal|doing)/i, f: c => { if (!c.a) return reply('No data yet.', 'Run your first scan and I\'ll read your numbers instantly.', '<a href="#/scan">Start scan →</a>'); const g = goal(); return reply(`Life Force <span class="num">${c.a.score}</span> · Mind <span class="num">${Math.round(c.a.mind * 100)}</span> · Body <span class="num">${Math.round(c.a.body * 100)}</span>`, `Based on your last ${c.a.n} scan${c.a.n > 1 ? 's' : ''}. Immune readiness is ${c.a.immune}% and injury resilience ${c.a.injury}%.${g ? ` Monthly goal: habit score ${g.cur.toFixed(0)} → ${g.target.toFixed(0)} (${Math.round(g.progress * 100)}% there, ${g.daysLeft} days left).` : ''}`, c.a.protocol[0] ? esc(ACTIONS[c.a.protocol[0].f].do) : null); } },
-  { re: /(today|plan|what should|do now|advice|help|tips?|what can i)/i, f: c => { if (!c.a) return reply('Start with a scan.', 'Give me 45 seconds of answers and I\'ll build today\'s protocol from the evidence.', '<a href="#/scan">Start scan →</a>'); return `<div class="r-h">Today's protocol, ranked by years at stake</div>${c.a.protocol.slice(0, 3).map((p, i) => `<div class="do"><span>${i + 1} · +${p.gain.toFixed(1)} YRS</span>${esc(ACTIONS[p.f].do)} ${cite(ACTIONS[p.f].study)}</div>`).join('') || '<div>You are near the ceiling everywhere. Maintain.</div>'}`; } },
+  { re: /(sick|cold|flu|immune|virus|infection|covid)/i, f: c => reply('Your immune system runs on sleep and calm.', `People sleeping under 6 hours were 4.2× more likely to get sick after virus exposure, and stress raised infection risk in a dose-dependent way.${c.a ? ` Your immune system right now: <b>${esc(systemsFor(c.a, c.last, latestMap()).find(x => x.id === 'immune').states[systemsFor(c.a, c.last, latestMap()).find(x => x.id === 'immune').st].toLowerCase())}</b>.` : ''}`, 'Prioritize 8 hours in bed tonight, drink water, and skip hard training until you feel better.', 'prather2015') },
+  { re: /(longer|lifespan|longevity|live long|years|aging|ageing|life expectancy|\bdie\b|death)/i, f: c => { if (!c.a) return reply('Run a scan first.', 'One quick scan and I\'ll show which habits can add the most healthy years for you.', '<a href="#/scan">Start a 45-sec scan →</a>', 'li2018'); const top = c.a.protocol.filter(p => p.life).slice(0, 3); return reply(`Your estimate: ${c.a.lifespan.toFixed(1)} yrs. Your best levers:`, `In a large US study, five habits (no smoking, healthy weight, 30+ min a day of activity, moderate alcohol and a quality diet) were linked to 12–14 extra years. Your biggest open levers are: ${top.map(t => `<b>${FACTORS[t.f].name}</b> (+${t.gain.toFixed(2)} yrs)`).join(', ') || 'none. You are near the ceiling'}.`, top[0] ? esc(ACTIONS[top[0].f].do) : 'Keep stacking days.', 'li2018'); } },
+  { re: /(score|how am i|status|progress|goal|doing)/i, f: c => { if (!c.a) return reply('No data yet.', 'Run your first scan and I\'ll read your numbers instantly.', '<a href="#/scan">Start scan →</a>'); const sy = systemsFor(c.a, c.last, latestMap()); return reply(`Lifespan estimate: <span class="num">${c.a.lifespan.toFixed(1)}</span> yrs (${sign(c.a.lifespan - c.a.base, 1)} vs US average)`, sy.map(x => `<b>${esc(x.name)}</b>: ${esc(x.states[x.st].toLowerCase())}`).join(' · '), c.a.protocol[0] ? esc(ACTIONS[c.a.protocol[0].f].do) : null); } },
+  { re: /(today|plan|what should|do now|advice|help|tips?|what can i)/i, f: c => { if (!c.a) return reply('Start with a scan.', 'Give me 45 seconds of answers and I\'ll build today\'s protocol from the evidence.', '<a href="#/scan">Start scan →</a>'); return `<div class="r-h">Today's protocol, ranked by years at stake</div>${c.a.protocol.filter(p => p.life).slice(0, 3).map((p, i) => `<div class="do"><span>${i + 1} · +${p.gain.toFixed(2)} YRS IF KEPT UP</span>${esc(ACTIONS[p.f].do)} ${cite(ACTIONS[p.f].study)}</div>`).join('') || '<div>You are near the ceiling everywhere. Maintain.</div>'}`; } },
   { re: /^(hi|hey|hello|yo|sup|hiya|good (morning|evening|afternoon))\b/i, f: c => reply(`Hey there. What's going on?`, 'Tell me your symptoms, where it hurts, or how you feel ("headache since lunch", "lower back pain for weeks", "slept 5 hours") and I\'ll tell you what the medical research says, straight away.', null) }
 ];
 function coachAnswer(text) {
   const c = coachCtx(); c.text = text;
   for (const t of TOPICS) if (t.re.test(text)) { const out = t.f(c); if (out) return out; }
-  if (c.a && c.a.protocol[0]) { const p = c.a.protocol[0]; return reply('I don\'t have a specific read on that yet, but here is your highest-value move.', `Based on your scans, <b>${FACTORS[p.f].name}</b> has the most years at stake (+${p.gain.toFixed(1)}).`, esc(ACTIONS[p.f].do), ACTIONS[p.f].study, '<div class="muted small">Try: sleep, stress, mood, pain, food, exercise, alcohol, smoking, energy, focus, lifespan.</div>'); }
+  if (c.a && c.a.protocol[0]) { const p = c.a.protocol[0]; return reply('I don\'t have a specific read on that yet, but here is your highest-value move.', `Based on your scans, <b>${FACTORS[p.f].name}</b> has the most years at stake (+${p.gain.toFixed(2)}).`, esc(ACTIONS[p.f].do), ACTIONS[p.f].study, '<div class="muted small">Try: sleep, stress, mood, pain, food, exercise, alcohol, smoking, energy, focus, lifespan.</div>'); }
   return reply('Tell me more.', 'Try mentioning sleep, stress, mood, pain, food, exercise, alcohol, smoking, energy or focus. Or run a scan so I can personalize everything.', '<a href="#/scan">Start scan →</a>');
 }
 function renderCoach() {
   setTab('coach');
   if (!S.chat.length) S.chat.push({ who: 'ai', html: coachAnswer('hi'), t: Date.now() });
-  const quick = ['What should I do today?', 'My lower back hurts', 'I have a headache', 'My knee hurts', 'I slept badly', 'I\'m stressed', 'Stomach ache', 'How do I live longer?'];
+  const quick = ['What should I do today?', 'How am I doing?', 'Constant burping', 'Constipation', 'Sneezing a lot', 'My lower back hurts', 'I have a headache', 'Heartburn', 'I slept badly', 'How do I live longer?'];
   view().innerHTML = `<header class="top"><div class="brand"><span class="logo"></span><span>RESEARCH DOC</span></div><div class="top-meta"><span class="live-dot"></span>medical research · instant${avatar()}</div></header>
     <div class="chat" id="chat">${S.chat.map(m => bubble(m)).join('')}</div>
     <div class="quick" id="quick">${quick.map(q => `<button>${q}</button>`).join('')}</div>
@@ -616,25 +726,22 @@ function renderTrends(params) {
   const range = params.get('r') || '30';
   const cutoff = range === 'all' ? 0 : Date.now() - (+range) * 864e5;
   const list = all.filter(e => e.t >= cutoff);
-  const seriesLF = list.map(entryScore);
-  const seriesMind = list.map(e => Math.round((analyze([e]).mind ?? 0) * 100));
-  const seriesBody = list.map(e => Math.round((analyze([e]).body ?? 0) * 100));
-  const habitSeries = list.map(e => Math.round((entryHabit(e) ?? 0) * 100));
+  const lifeSeries = list.map(e => entryLife(all, all.indexOf(e)));
+  const lmin = lifeSeries.length ? Math.floor(Math.min(...lifeSeries) - 1) : 70, lmax = lifeSeries.length ? Math.ceil(Math.max(...lifeSeries) + 1) : 90;
   const labels = list.length ? [fmtDate(list[0].t), fmtDate(list[list.length - 1].t)] : [];
   const fx = QUESTIONS.map(q => ({ q, vals: list.map(e => normQ(q, e.answers[q.id])) }));
   view().innerHTML = `${header('Trends')}
   <div class="seg range">${[['7', '7D'], ['30', '30D'], ['90', '90D'], ['all', 'All']].map(([v, l]) => `<a href="#/trends?r=${v}" class="${range === v ? 'on' : ''}">${l}</a>`).join('')}</div>
   ${!all.length ? `<section class="card center"><p class="muted">No scans yet.</p><a class="btn primary" href="#/scan">Run first scan</a></section>` : `
-  <section class="card"><div class="card-h"><div class="eyebrow">Scores</div><div class="legend"><i style="--c:var(--life)"></i>Life Force<i style="--c:var(--mind)"></i>Mind<i style="--c:var(--body)"></i>Body</div></div>
-    ${lineChart([{ vals: seriesLF, grad: 'g-life', color: 'var(--life)' }, { vals: seriesMind, grad: 'g-mind', color: 'var(--mind)' }, { vals: seriesBody, grad: 'g-body', color: 'var(--body)' }], { labels })}</section>
-  <section class="card"><div class="card-h"><div class="eyebrow">Healthy habits</div><span class="num muted small">${habitSeries.length ? habitSeries[habitSeries.length - 1] + ' / 100' : ''}</span></div>
-    ${lineChart([{ vals: habitSeries, grad: 'g-gold', color: 'var(--gold)' }], { h: 120, labels })}</section>
+  <section class="card"><div class="card-h"><div class="eyebrow">Lifespan estimate</div><span class="num muted small">${lifeSeries.length ? lifeSeries[lifeSeries.length - 1].toFixed(1) + ' yrs' : ''}</span></div>
+    ${lineChart([{ vals: lifeSeries, grad: 'g-gold', color: 'var(--gold)' }], { min: lmin, max: lmax, h: 140, labels })}<div class="muted small">From your scans only. Today's check-offs add on top (see Pulse).</div></section>
+  ${(() => { const counts = {}; list.forEach(e => Object.keys(e.symptoms || {}).forEach(k => counts[k] = (counts[k] || 0) + 1)); const top = Object.entries(counts).sort((p, q) => q[1] - p[1]).slice(0, 8); return top.length ? `<section class="card"><div class="card-h"><div class="eyebrow">Symptoms logged</div><span class="muted small">${list.length} scans</span></div>${top.map(([k, n]) => `<div class="yrow sym-row"><div class="yname">${esc(SYMPTOMS.find(x => x.id === k).label)}</div><div class="ybar"><div class="yfill neg" style="left:0;width:${n / list.length * 100}%"></div></div><span class="yval num">${n}×</span></div>`).join('')}</section>` : ''; })()}
   <section class="card"><div class="eyebrow">Every signal</div><div class="sparks">
     ${fx.map(({ q, vals }) => { const v = list.length ? list[list.length - 1].answers[q.id] : null; const g = vals.length ? vals[vals.length - 1] : .5;
       return `<div class="sp"><div class="sp-h"><span>${q.label}</span><b class="num" style="color:hsl(${goodHue(g)} 70% 42%)">${v ?? '–'}</b></div>${spark(vals, `hsl(${goodHue(avg(vals) ?? .5)} 70% 42%)`)}</div>`; }).join('')}
   </div></section>
   <section class="card"><div class="card-h"><div class="eyebrow">History</div><span class="muted small">${all.length} scan${all.length > 1 ? 's' : ''}</span></div>
-    ${[...all].reverse().map(e => { const s = entryScore(e); return `<div class="hist"><div class="hist-s num" style="--h:${goodHue(s / 100)}">${s}</div><div class="hist-d"><div>${fmtDT(e.t)}</div><div class="muted small">Mood ${e.answers.mood} · Sleep ${e.answers.sleep} · Pain ${e.answers.pain}${e.notes && Object.keys(e.notes).length ? ' · <span class="has-note">✎ described</span>' : ''}</div></div><a class="icon-btn" href="#/scan?id=${e.id}" aria-label="Edit">Edit</a><button class="icon-btn del" data-del="${e.id}" aria-label="Delete">✕</button></div>`; }).join('')}
+    ${[...all].reverse().map(e => { const L = entryLife(all, all.indexOf(e)), bl = baselineLE(S.profile); return `<div class="hist"><div class="hist-s num life" style="--h:${goodHue(clamp(.5 + (L - bl) / 10))}">${L.toFixed(1)}</div><div class="hist-d"><div>${fmtDT(e.t)}</div><div class="muted small">Mood ${e.answers.mood} · Sleep ${e.answers.sleep} · Pain ${e.answers.pain}${e.symptoms && Object.keys(e.symptoms).length ? ` · ${Object.keys(e.symptoms).length} symptom${Object.keys(e.symptoms).length > 1 ? 's' : ''}` : ''}${e.notes && Object.keys(e.notes).length ? ' · <span class="has-note">✎ described</span>' : ''}</div></div><a class="icon-btn" href="#/scan?id=${e.id}" aria-label="Edit">Edit</a><button class="icon-btn del" data-del="${e.id}" aria-label="Delete">✕</button></div>`; }).join('')}
   </section>`}`;
   animate(view());
   view().onclick = e => {
@@ -664,7 +771,7 @@ function renderYou() {
     <button class="btn danger full" id="erase">Erase everything</button></section>
   <section class="card"><div class="eyebrow">Evidence library</div><p class="muted small">Every estimate in Life Force comes from these studies. Tap one to read it.</p>
     <div class="lib">${Object.entries(STUDIES).map(([id, s]) => `<button data-study="${id}">${esc(s.cite)}</button>`).join('')}</div></section>
-  <section class="card"><div class="eyebrow">How the estimates work</div><p class="muted small">Your last ${WINDOW} scans are averaged into factor scores from 0 to 1. Each habit is given an evidence-based range of healthy years it can add or cost (for example, movement ±3 yrs and smoking up to −10 yrs), adjusted for your age. Disease risks combine each factor's reported risk reduction and are compared with an average adult. These are rough, educational estimates.</p></section>
+  <section class="card"><div class="eyebrow">How the estimates work</div><p class="muted small"><b>Average:</b> your remaining years from the US Social Security life table for your exact age and sex ${cite('ssa2019')}.<br><br><b>Habits:</b> each habit has a hazard ratio from a large study (e.g. activity HR 0.61, smoking HR 2.8). A hazard ratio works like being biologically younger or older by −ln(HR) ÷ 0.085 years (the Gompertz law of mortality). The years shown are the life-table difference for that shift at your age, compared with the average adult, with a 20% discount because habits overlap.<br><br><b>Daily check-offs:</b> your last ${WINDOW} days of scans are averaged. Each protocol you check off moves that habit 1/${WINDOW} of the way toward ideal, so one day adds a small, honest amount and keeping it up adds the full "if kept up" years. The checklist resets every midnight.<br><br>These are population-based estimates, not predictions for any one person.</p></section>
   ${disclaimer()}`;
   $('#gp').onclick = e => { const bt = e.target.closest('button'); if (!bt) return; S.settings.goalPct = +bt.dataset.v; save(); buzz(); $$('#gp button').forEach(x => x.classList.toggle('on', x === bt)); toast(`Goal set to +${bt.dataset.v}% this month`); };
   $('#exp').onclick = () => {
@@ -823,7 +930,7 @@ function renderBody(params) {
 /* ---------- router ---------- */
 function route() {
   closeSheet();
-  const v = view(); v.onclick = null; const nv = v.cloneNode(false); v.replaceWith(nv); // drop old listeners
+  const v = view(); v.onclick = null; const nv = v.cloneNode(false); nv.classList.remove('static'); v.replaceWith(nv); // drop old listeners
   const h = location.hash.replace(/^#\/?/, '') || 'pulse';
   const [name, qs] = h.split('?');
   const params = new URLSearchParams(qs || '');
