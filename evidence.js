@@ -160,3 +160,60 @@ LF.ACTIONS = {
   smoking:    { do: 'Set a quit date this week and use nicotine replacement or a stop-smoking service.', stop: 'Smoking and vaping, the largest avoidable loss of life-years.', study: 'doll2004' },
   alcohol:    { do: 'Make 3 or more days a week alcohol-free.', stop: 'Drinking more than about 7 drinks a week.', study: 'wood2018' }
 };
+
+/* Extra studies used by the body map. */
+Object.assign(LF.STUDIES, {
+  qaseem2017: { cite: 'Qaseem et al. (ACP guideline), Annals of Internal Medicine 2017', finding: 'For low back pain, heat, massage, acupuncture and spinal manipulation are first-line options. For chronic pain, exercise, rehabilitation, mindfulness, yoga and tai chi are recommended before medication.' },
+  hayden2021: { cite: 'Hayden et al., Cochrane Review 2021', finding: 'Exercise therapy reduced pain in chronic low back pain compared with no treatment or usual care.' },
+  fransen2015: { cite: 'Fransen et al., Cochrane Review 2015', finding: 'Land-based exercise reduced knee osteoarthritis pain and improved physical function.' },
+  gross2015: { cite: 'Gross et al., Cochrane Review 2015', finding: 'Specific neck, shoulder and shoulder-blade strengthening and stretching exercises reduced chronic neck pain.' },
+  spigt2012: { cite: 'Spigt et al., Family Practice 2012', finding: 'In headache sufferers, drinking about 1.5 L more water a day improved headache-related quality of life.' }
+});
+
+/* Body-map regions: research-based self-care plus when to get it checked. */
+LF.REGIONS = {
+  head:      { front: 'Head', back: 'Back of head', study: 'spigt2012',
+    tips: ['Drink 2 glasses of water. In a trial, extra water improved headache quality of life.', 'Check the common triggers: short sleep, long screen time, skipped meals and caffeine swings.', 'Relax your jaw and shoulders. A 10-minute walk outside often eases tension headaches.'],
+    check: 'Worth seeing a doctor if headaches are new for you, getting more frequent, or come with vision changes.' },
+  neck:      { front: 'Neck', back: 'Back of neck', study: 'gross2015',
+    tips: ['Specific neck and shoulder-blade strengthening exercises reduce neck pain.', 'Raise your screen to eye level and take a posture break every 30 minutes.', '15 minutes of heat can relax tight muscles.'],
+    check: 'See a doctor if it spreads into your arm with numbness or weakness.' },
+  shoulder:  { front: 'Shoulder', back: 'Shoulder', study: null,
+    tips: ['Keep it moving within comfort: pendulum swings and wall slides.', 'Strengthen the rotator cuff with a light resistance band 3 times a week.', 'Try not to sleep on the sore side.'],
+    check: 'See a doctor or physio if you cannot lift your arm, or it has not improved in 2–3 weeks.' },
+  chest:     { front: 'Chest', back: 'Chest', study: null,
+    tips: ['Chest-wall muscle pain often comes from strain, coughing or posture. Gentle stretching and heat can help.'],
+    check: 'Chest pain should be checked by a doctor promptly to rule out heart or lung causes.' },
+  upperback: { front: 'Upper back', back: 'Upper back', study: 'qaseem2017',
+    tips: ['Rows, band pull-aparts and upper-back extensions build strength and loosen stiffness.', 'Set an hourly reminder to reset your posture.', 'Heat and massage give short-term relief.'],
+    check: 'See a doctor if it comes with fever, weight loss, or night pain that does not ease.' },
+  abdomen:   { front: 'Stomach', back: 'Stomach', study: null,
+    tips: ['Note what you ate. Food, fiber and stress all affect the gut.', 'Increase fiber gradually and drink more water.', 'A slow walk after meals helps digestion.'],
+    check: 'See a doctor if pain is severe or persistent, or comes with fever, vomiting, blood or weight loss.' },
+  lowerback: { front: 'Lower back', back: 'Lower back', study: 'qaseem2017',
+    tips: ['Keep moving. For most back pain, staying active beats bed rest.', 'Heat, massage and spinal manipulation are first-line options in medical guidelines.', 'If it has lasted over 3 months, exercise therapy, yoga and tai chi have the strongest evidence.'],
+    check: 'See a doctor if you have leg weakness, numbness around the groin, bladder changes or fever, or if it followed a fall.' },
+  hip:       { front: 'Hip', back: 'Glute / hip', study: null,
+    tips: ['Glute bridges and side-lying leg raises strengthen the muscles that support your hips.', 'Break up long sitting and walk on flat ground.', 'Hip arthritis pain responds well to regular exercise therapy.'],
+    check: 'See a doctor if you cannot put weight on it, or it followed a fall.' },
+  arm:       { front: 'Arm / elbow', back: 'Arm / elbow', study: null,
+    tips: ['Rest from the movement that hurts, but do not stop moving altogether.', 'Gradual loading with light weights helps tendon pain recover.'],
+    check: 'See a doctor if there is swelling, a visible deformity or numbness.' },
+  wrist:     { front: 'Wrist & hand', back: 'Wrist & hand', study: null,
+    tips: ['Take a micro-break from typing or your phone every 30 minutes.', 'Keep your wrists straight. Check your keyboard and mouse height.', 'Nerve-glide and tendon-glide exercises can ease symptoms.'],
+    check: 'See a doctor if finger numbness or tingling keeps coming back. It can be carpal tunnel.' },
+  thigh:     { front: 'Thigh', back: 'Hamstring', study: null,
+    tips: ['Gentle stretching and foam rolling help muscle soreness.', 'Ease back into activity, increasing load about 10% a week.'],
+    check: 'See a doctor if the leg is swollen, warm and red.' },
+  knee:      { front: 'Knee', back: 'Back of knee', study: 'fransen2015',
+    tips: ['Exercise therapy reduces knee pain and improves function.', 'Strengthen your quads with straight-leg raises, wall sits and step-ups.', 'Cycling and swimming are gentle on the knee.'],
+    check: 'See a doctor if it locks, gives way or swells a lot.' },
+  calf:      { front: 'Shin', back: 'Calf', study: null,
+    tips: ['Do calf raises and stretches twice a day.', 'For cramps: drink water and eat magnesium-rich foods (nuts, beans, greens).'],
+    check: 'See a doctor promptly if one calf is swollen, warm and tender.' },
+  foot:      { front: 'Foot & ankle', back: 'Heel & ankle', study: null,
+    tips: ['Stretch your calf and the sole of your foot before getting out of bed.', 'Wear supportive shoes and avoid going barefoot on hard floors.', 'Roll your foot on a frozen water bottle for 10 minutes.'],
+    check: 'See a doctor if you cannot walk on it, or it feels numb.' }
+};
+LF.PAIN_TYPES = ['Aching', 'Sharp', 'Burning', 'Throbbing', 'Stiff', 'Numb / tingling'];
+LF.PAIN_DURS = [['days', 'Days'], ['weeks', 'Weeks'], ['months', 'Months+']];
