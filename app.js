@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const { STUDIES, QUESTIONS, PICKS, FACTORS, RISKS, ACTIONS, REGIONS, PAIN_TYPES, PAIN_DURS } = window.LF;
+const { STUDIES, QUESTIONS, PICKS, FACTORS, RISKS, ACTIONS, REGIONS, PAIN_TYPES, PAIN_DURS, STOPS } = window.LF;
 
 /* ---------- utils ---------- */
 const KEY = 'lifeforce.v1';
@@ -308,7 +308,14 @@ function renderPulse() {
   const reach = a.protocol.slice(0, 3).reduce((t, c) => t + c.gain, 0);
   const yrsRows = Object.entries(a.yrs).filter(([, v]) => Math.abs(v) > .04).sort((p, q) => q[1] - p[1]);
   const maxAbs = Math.max(1, ...yrsRows.map(([, v]) => Math.abs(v)));
-  const stops = a.protocol.filter(c => c.x < .5).slice(0, 2);
+  const tips = scanTips(last), map = latestMap();
+  const regionKeys = map ? [...new Set([...map.dots].sort((p, q) => q.level - p.level).map(d => regionOf(d).key))] : [];
+  const tipFor = f => tips.find(t => t.factor === f);
+  const stopList = [
+    ...a.protocol.filter(c => c.x < .5).map(c => ({ text: ACTIONS[c.f].stop, why: (tipFor(c.f) || {}).text, st: ACTIONS[c.f].study, tag: FACTORS[c.f].name })),
+    ...['focus', 'energy', 'comfort'].filter(f => a.x[f] != null && a.x[f] < .5).map(f => ({ text: STOPS[f], why: (tipFor(f) || {}).text, st: (tipFor(f) || {}).st, tag: FACTORS[f].name })),
+    ...regionKeys.map(k => { const d = map.dots.filter(x => regionOf(x).key === k).sort((p, q) => q.level - p.level)[0]; return { text: REGIONS[k].stop, why: `From your body map: ${regionOf(d).label}, ${d.level}/10, ${d.type.toLowerCase()}.`, st: REGIONS[k].study, tag: REGIONS[k].front }; })
+  ];
   view().innerHTML = `${header()}
   <div class="greet">Last scan ${fmtDT(last.t)}</div>
   <section class="card hero" style="--i:0">
@@ -333,14 +340,16 @@ function renderPulse() {
 
   <section class="card" style="--i:3">
     <div class="card-h"><div class="eyebrow">Today's protocol</div><span class="muted small">ranked by years at stake</span></div>
-    ${a.protocol.length ? a.protocol.slice(0, 3).map((c, i) => `<div class="proto">
+    ${a.protocol.length ? a.protocol.map((c, i) => { const t = tipFor(c.f); return `<div class="proto${i > 2 ? ' minor' : ''}">
       <div class="proto-n num">${i + 1}</div>
-      <div class="proto-b"><div class="proto-t">${esc(ACTIONS[c.f].do)}</div><div class="proto-m"><span class="tag">${FACTORS[c.f].name}</span>${cite(ACTIONS[c.f].study)}</div></div>
-      <div class="proto-g num">+${c.gain.toFixed(1)}<small>yrs</small></div></div>`).join('') : `<p class="muted">You are close to the evidence ceiling on every habit. Keep it up.</p>`}
+      <div class="proto-b"><div class="proto-t">${esc(ACTIONS[c.f].do)}</div>${t ? `<div class="proto-why ${t.key}">${esc(t.text)}</div>` : ''}<div class="proto-m"><span class="tag">${FACTORS[c.f].name}${t ? ' · ' + t.val : ''}</span>${cite(ACTIONS[c.f].study)}${t && t.st && t.st !== ACTIONS[c.f].study ? cite(t.st) : ''}</div></div>
+      <div class="proto-g num">+${c.gain.toFixed(1)}<small>yrs</small></div></div>`; }).join('') : `<p class="muted">You are close to the evidence ceiling on every habit. Keep it up.</p>`}
+    ${(() => { const extra = tips.filter(t => !a.protocol.some(c => c.f === t.factor)); return extra.length ? `<div class="proto-sub">More from your latest scan</div>${extra.map(t => `<div class="tip-row ${t.key}"><span class="pip"></span><div><b>${esc(t.label)} · ${t.val}</b> ${esc(t.text)} ${cite(t.st)}</div></div>`).join('')}` : ''; })()}
+    ${regionKeys.length ? `<div class="proto-sub">For your body map</div>${regionKeys.map(k => `<div class="tip-row region"><span class="pip"></span><div><b>${esc(REGIONS[k].front)}</b><ul class="tips">${REGIONS[k].tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${cite(REGIONS[k].study)}</div></div>`).join('')}` : ''}
   </section>
 
-  ${stops.length ? `<section class="card stop" style="--i:4"><div class="eyebrow">Stop doing</div>
-    ${stops.map(c => `<div class="stop-row"><span class="x">✕</span><div>${esc(ACTIONS[c.f].stop)}</div></div>`).join('')}</section>` : ''}
+  ${stopList.length ? `<section class="card stop" style="--i:4"><div class="card-h"><div class="eyebrow">Stop doing</div><span class="muted small">${stopList.length} thing${stopList.length > 1 ? 's' : ''}</span></div>
+    ${stopList.map(x => `<div class="stop-row"><span class="x">✕</span><div><div>${esc(x.text)}</div><div class="stop-m"><span class="tag">${esc(x.tag)}</span>${x.why ? `<span class="muted small">${esc(x.why)}</span>` : ''} ${cite(x.st)}</div></div></div>`).join('')}</section>` : ''}
 
   <section class="card" style="--i:5">
     <div class="card-h"><div class="eyebrow">Where your years come from</div><span class="muted small">vs avg adult</span></div>
@@ -668,6 +677,21 @@ function renderYou() {
     try { localStorage.removeItem(KEY); } catch (e) {}
     S = blank(); toast('All data erased'); location.hash = '#/'; route();
   });
+}
+
+/* ----- scan tips (the instant feedback from each answer) ----- */
+function scanTips(e) {
+  if (!e) return [];
+  const out = QUESTIONS.filter(q => e.answers[q.id] != null).map(q => {
+    const g = normQ(q, e.answers[q.id]), key = g < .35 ? 'bad' : g < .7 ? 'ok' : 'good', [text, st] = q.insight[key];
+    return { factor: q.factor, label: q.label, val: e.answers[q.id] + '/10', key, g, text, st };
+  });
+  for (const pk of PICKS) {
+    const v = e[pk.id]; if (v == null) continue;
+    const g = pk.id === 'alcohol' ? ALC_X[v] : SMOKE_X[v], [text, st] = pk.insight[v];
+    out.push({ factor: pk.id, label: pk.id === 'alcohol' ? 'Alcohol' : 'Smoking', val: pk.options.find(o => String(o.v) === String(v)).l + (pk.id === 'alcohol' ? '/wk' : ''), key: g < .35 ? 'bad' : g < .95 ? 'ok' : 'good', g, text, st });
+  }
+  return out.sort((p, q) => p.g - q.g);
 }
 
 /* ----- body map ----- */
