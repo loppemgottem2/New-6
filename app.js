@@ -16,7 +16,7 @@ const sign = (n, d = 1) => (n >= 0 ? '+' : '−') + Math.abs(n).toFixed(d);
 const pad = n => String(n).padStart(2, '0');
 const Q = Object.fromEntries(QUESTIONS.map(q => [q.id, q]));
 const cite = id => id && STUDIES[id] ? `<button class="cite" data-study="${id}">${esc(STUDIES[id].cite)}</button>` : '';
-const goodHue = g => Math.round(g * 145); // 0 red → 145 green
+const goodHue = g => Math.round(g * 105); // 0 red → 105 warm green (no blue)
 
 /* ---------- storage ---------- */
 const blank = () => ({ v: 1, profile: null, checkins: [], chat: [], bodyMaps: [], checks: {}, settings: { goalPct: 5 } });
@@ -165,7 +165,7 @@ function systemsFor(a, e, map) {
   });
 }
 const LOW_TXT = { movement: 'little movement', fitness: 'low stamina', nutrition: 'poor diet', sitting: 'lots of sitting', calm: 'high stress', strength: 'little strength work', mood: 'low mood', focus: 'foggy focus', purpose: 'low purpose', nature: 'little daylight', screens: 'heavy screen time', sleep: 'poor sleep', energy: 'low energy', hydration: 'low water', gut: 'upset digestion', comfort: 'pain', connection: 'feeling isolated', smoking: 'smoking', alcohol: 'drinking' };
-const STATE_COL = [['#ffe1e6', '#f0607e'], ['#fff1d9', '#e8a23a'], ['#ece9ff', '#8a7cf0'], ['#dcf7ee', '#1fb889']];
+const STATE_COL = [['#ffd1cc', '#f06076'], ['#ffedc1', '#e8a237'], ['#f9ebce', '#dfb785'], ['#ede7cf', '#48ad28']];
 const ART = {
   brain: '<path class="body" d="M32 15c-5-6-17-4-18 6-6 3-6 13 0 16-1 9 9 13 15 9h6c6 4 16 0 15-9 6-3 6-13 0-16-1-10-13-12-18-6z"/><path class="ln" d="M32 15v31M21 24c3-2 6-1 7 1M43 24c-3-2-6-1-7 1M19 34c4 2 7 1 9-2M45 34c-4 2-7 1-9-2"/>',
   heart: '<path class="body" d="M32 52C15 41 9 31 13 23c4-8 14-8 19 0 5-8 15-8 19 0 4 8-2 18-19 29z"/><path class="ln" d="M17 31h8l3-6 4 11 3-5h12"/>',
